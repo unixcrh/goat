@@ -1,0 +1,136 @@
+<div id="agent-card-vis">
+<style>
+#agent-card-vis .stage{padding:20px 12px;display:flex;flex-wrap:wrap;gap:20px;justify-content:center;align-items:flex-start;border-radius:12px}
+#agent-card-vis .col{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+#agent-card-vis .cap{font-size:12px;color:light-dark(#57534e,#a8a29e);padding-left:4px}
+#agent-card-vis .gcard{--bg:light-dark(#ffffffef,#1c1c1ef0);--fg:light-dark(#18181b,#f4f4f5);--mut:light-dark(#71717a,#a1a1aa);--line:light-dark(#e4e4e7,#3f3f46);--info:light-dark(#3b82f6,#60a5fa);--ok:light-dark(#16a34a,#4ade80);--pic:light-dark(#f4f4f5,#27272a);
+  font-family:-apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:16px;padding:6px;box-shadow:0 10px 30px light-dark(#0000001f,#00000080);width:240px;box-sizing:border-box}
+#agent-card-vis .gcard.large{width:min(560px,100%)}
+#agent-card-vis .hdr{display:flex;align-items:center;gap:8px;height:28px;padding:0 6px 4px}
+#agent-card-vis .hdr .ico{width:16px;height:16px;flex:none;color:var(--mut);display:flex;align-items:center;justify-content:center;font:600 13px Georgia,serif}
+#agent-card-vis .hdr .name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px;font-weight:500}
+#agent-card-vis .dot{width:8px;height:8px;border-radius:999px;background:var(--info);flex:none}
+#agent-card-vis .hacts{display:flex;gap:2px;transition:opacity .15s}
+#agent-card-vis .hbtn{width:24px;height:24px;border:0;border-radius:6px;background:transparent;color:var(--mut);display:flex;align-items:center;justify-content:center;padding:0}
+#agent-card-vis .hbtn:hover{background:light-dark(#f4f4f5,#3f3f46);color:var(--fg)}
+#agent-card-vis .hbtn svg{width:14px;height:14px}
+#agent-card-vis .new{outline:2px dashed var(--ok);outline-offset:1px;border-radius:8px}
+#agent-card-vis .pic{position:relative;aspect-ratio:16/10;border-radius:12px;overflow:hidden;background:var(--pic);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--info) 60%,transparent)}
+#agent-card-vis .cb{position:absolute;width:28px;height:28px;border:0;border-radius:8px;background:#000000a6;color:#fff;display:flex;align-items:center;justify-content:center;padding:0;transition:opacity .15s}
+#agent-card-vis .cb svg{width:14px;height:14px}
+#agent-card-vis .cb.stop{color:#f87171}
+#agent-card-vis .tl{top:8px;left:8px}#agent-card-vis .tr{top:8px;right:8px}#agent-card-vis .bl{bottom:8px;left:8px}#agent-card-vis .br{bottom:8px;right:8px}
+#agent-card-vis .hide .cb,#agent-card-vis .hide .hacts{opacity:0}
+#agent-card-vis .gcard:hover .cb,#agent-card-vis .gcard:hover .hacts{opacity:1}
+#agent-card-vis .page{position:absolute;inset:0;background:light-dark(#fff,#18181b);padding:8% 7%;display:flex;flex-direction:column;gap:6%}
+#agent-card-vis .page .t{font:500 1em Georgia,serif;color:var(--fg)}
+#agent-card-vis .bar{height:5%;border-radius:3px;background:light-dark(#e4e4e7,#3f3f46)}
+#agent-card-vis .bar.l{background:light-dark(#bfdbfe,#1e3a8a)}
+#agent-card-vis .desk{position:absolute;inset:0;background:linear-gradient(135deg,light-dark(#c7d2fe,#312e81),light-dark(#e9d5ff,#4c1d95))}
+#agent-card-vis .win{position:absolute;left:12%;top:14%;width:70%;height:66%;border-radius:8px;background:light-dark(#fafafa,#27272a);box-shadow:0 4px 14px #0003}
+#agent-card-vis .win:before{content:"";position:absolute;left:6px;top:6px;width:26px;height:6px;border-radius:3px;background:linear-gradient(90deg,#f87171 0 30%,transparent 30% 35%,#fbbf24 35% 65%,transparent 65% 70%,#4ade80 70%)}
+#agent-card-vis .cur{position:absolute;color:var(--info);filter:drop-shadow(0 1px 1px #0005)}
+#agent-card-vis .cur svg{width:20px;height:20px;fill:light-dark(#fff,#18181b)}
+#agent-card-vis .ping{position:absolute;left:-6px;top:-6px;width:20px;height:20px;border-radius:999px;background:color-mix(in srgb,var(--info) 25%,transparent)}
+#agent-card-vis .ph{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;color:var(--mut);font-size:12px}
+#agent-card-vis .ph svg{width:16px;height:16px}
+#agent-card-vis .mini{position:relative;width:300px;aspect-ratio:16/10.5;border-radius:12px;overflow:hidden;box-shadow:0 12px 32px light-dark(#00000030,#00000090),inset 0 0 0 1px light-dark(#e4e4e7,#3f3f46)}
+#agent-card-vis .pill{position:absolute;right:8px;top:8px;display:flex;gap:2px;padding:2px;border-radius:8px;background:light-dark(#ffffffeb,#27272aeb);border:1px solid light-dark(#e4e4e7,#3f3f46);font-family:system-ui}
+#agent-card-vis .pill .hbtn{color:light-dark(#3f3f46,#d4d4d8)}
+#agent-card-vis .lgd{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;margin-top:10px}
+#agent-card-vis .lgd span{display:inline-flex;align-items:center;gap:6px}
+#agent-card-vis .sw{width:14px;height:10px;border-radius:3px;outline:2px dashed var(--green)}
+</style>
+
+<div class="nav nav-pills" role="tablist" aria-label="상태">
+  <button class="nav-link active" id="acv-now" role="tab" aria-controls="acv-now-p" aria-selected="true" type="button">지금: 두 형식</button>
+  <button class="nav-link" id="acv-card" role="tab" aria-controls="acv-card-p" aria-selected="false" type="button">통합: 카드</button>
+  <button class="nav-link" id="acv-large" role="tab" aria-controls="acv-large-p" aria-selected="false" type="button">통합: 크게 보기</button>
+</div>
+<div class="viz-controls" style="margin-top:8px">
+  <label class="form-check form-switch"><input class="form-check-input" type="checkbox" id="acv-show" checked><span class="form-check-label">컨트롤 항상 표시 (실제는 hover/탭 시)</span></label>
+</div>
+
+<div id="acv-now-p" role="tabpanel" aria-labelledby="acv-now">
+  <div class="stage viz-dotted-background acv-area">
+    <div class="col">
+      <div class="cap">① 카드 스택 (CUA 형식) — 화면 없음</div>
+      <div class="gcard">
+        <div class="hdr"><span class="ico">W</span><span class="name">Accessibility tree - Wikipedia</span><span class="dot"></span></div>
+        <div class="pic"><div class="ph"><i data-lucide="globe" aria-hidden="true"></i>Open to watch</div>
+          <button class="cb stop tr" aria-label="Stop"><i data-lucide="square" aria-hidden="true"></i></button>
+          <button class="cb br" aria-label="Enlarge"><i data-lucide="maximize-2" aria-hidden="true"></i></button>
+        </div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="cap">② 플로팅 미니 플레이어 — 실화면, 다른 형식</div>
+      <div class="mini">
+        <div class="page" style="font-size:15px"><div class="t">Accessibility tree</div><div class="bar" style="width:90%"></div><div class="bar l" style="width:60%"></div><div class="bar" style="width:80%"></div><div class="bar" style="width:70%"></div><div class="bar l" style="width:40%"></div></div>
+        <div class="pill hacts"><button class="hbtn" aria-label="우측 패널에서 열기"><i data-lucide="panel-right" aria-hidden="true"></i></button><button class="hbtn" aria-label="별도 창으로 띄우기"><i data-lucide="picture-in-picture-2" aria-hidden="true"></i></button><button class="hbtn" aria-label="닫기"><i data-lucide="x" aria-hidden="true"></i></button></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="acv-card-p" role="tabpanel" aria-labelledby="acv-card" hidden>
+  <div class="stage viz-dotted-background acv-area">
+    <div class="col">
+      <div class="cap">컴퓨터 유즈 카드</div>
+      <div class="gcard">
+        <div class="hdr"><span class="ico"><i data-lucide="monitor" aria-hidden="true"></i></span><span class="name">Finder 정리</span><span class="dot"></span></div>
+        <div class="pic"><div class="desk"><div class="win"></div></div>
+          <div class="cur" style="left:58%;top:46%"><span class="ping"></span><i data-lucide="mouse-pointer-2" aria-hidden="true"></i></div>
+          <button class="cb stop tr" aria-label="Stop"><i data-lucide="square" aria-hidden="true"></i></button>
+          <button class="cb bl" aria-label="Take over"><i data-lucide="mouse-pointer-click" aria-hidden="true"></i></button>
+          <button class="cb br" aria-label="Enlarge"><i data-lucide="maximize-2" aria-hidden="true"></i></button>
+        </div>
+      </div>
+    </div>
+    <div class="col">
+      <div class="cap">브라우저 카드 = 같은 카드 + 미니 플레이어 3버튼</div>
+      <div class="gcard">
+        <div class="hdr"><span class="ico">W</span><span class="name">Accessibility tree</span>
+          <span class="hacts new"><button class="hbtn" aria-label="우측 패널에서 열기" data-tooltip="우측 패널에서 열기"><i data-lucide="panel-right" aria-hidden="true"></i></button><button class="hbtn" aria-label="별도 창으로 띄우기" data-tooltip="별도 창으로 띄우기"><i data-lucide="picture-in-picture-2" aria-hidden="true"></i></button><button class="hbtn" aria-label="닫기" data-tooltip="닫기 (탭은 유지)"><i data-lucide="x" aria-hidden="true"></i></button></span>
+          <span class="dot"></span></div>
+        <div class="pic"><div class="page" style="font-size:12px"><div class="t">Accessibility tree</div><div class="bar" style="width:90%"></div><div class="bar l" style="width:60%"></div><div class="bar" style="width:80%"></div><div class="bar" style="width:70%"></div></div>
+          <div class="cur" style="left:30%;top:40%"><span class="ping"></span><i data-lucide="mouse-pointer-2" aria-hidden="true"></i></div>
+          <button class="cb stop tr" aria-label="Stop"><i data-lucide="square" aria-hidden="true"></i></button>
+          <button class="cb bl" aria-label="Take over"><i data-lucide="mouse-pointer-click" aria-hidden="true"></i></button>
+          <button class="cb br" aria-label="Enlarge"><i data-lucide="maximize-2" aria-hidden="true"></i></button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="acv-large-p" role="tabpanel" aria-labelledby="acv-large" hidden>
+  <div class="stage viz-dotted-background acv-area">
+    <div class="col" style="width:min(560px,100%)">
+      <div class="cap">크게 보기: 직접 클릭·입력, Take over / Hand back</div>
+      <div class="gcard large">
+        <div class="hdr"><span class="ico">W</span><span class="name">Accessibility tree · ko.wikipedia.org · 스레드 제목</span>
+          <span class="hacts new"><button class="hbtn" aria-label="우측 패널에서 열기" data-tooltip="우측 패널에서 열기"><i data-lucide="panel-right" aria-hidden="true"></i></button><button class="hbtn" aria-label="별도 창으로 띄우기" data-tooltip="별도 창으로 띄우기"><i data-lucide="picture-in-picture-2" aria-hidden="true"></i></button><button class="hbtn" aria-label="닫기" data-tooltip="닫기 (탭은 유지)"><i data-lucide="x" aria-hidden="true"></i></button></span>
+          <span class="dot"></span></div>
+        <div class="pic"><div class="page" style="font-size:20px"><div class="t">Accessibility tree</div><div class="bar" style="width:90%"></div><div class="bar l" style="width:60%"></div><div class="bar" style="width:80%"></div><div class="bar" style="width:70%"></div><div class="bar l" style="width:45%"></div><div class="bar" style="width:75%"></div></div>
+          <div class="cur" style="left:42%;top:52%"><span class="ping"></span><i data-lucide="mouse-pointer-2" aria-hidden="true"></i></div>
+          <button class="cb tl" aria-label="Shrink"><i data-lucide="minimize-2" aria-hidden="true"></i></button>
+          <button class="cb stop tr" aria-label="Stop"><i data-lucide="square" aria-hidden="true"></i></button>
+          <button class="cb bl" aria-label="Take over"><i data-lucide="mouse-pointer-click" aria-hidden="true"></i></button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="lgd text-small text-muted"><span><span class="sw"></span>브라우저 카드에만 추가되는 버튼</span><span>Stop · Take over · Enlarge · 커서 · 상태 점/테두리는 두 카드가 동일</span></div>
+</div>
+<script>
+(() => {
+  const root = document.getElementById("agent-card-vis");
+  const show = root.querySelector("#acv-show");
+  const apply = () => root.querySelectorAll(".acv-area").forEach((a) => a.classList.toggle("hide", !show.checked));
+  show.addEventListener("change", apply);
+  apply();
+})();
+</script>
