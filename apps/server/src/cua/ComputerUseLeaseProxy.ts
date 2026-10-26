@@ -350,7 +350,9 @@ export const runLeaseProxy = Effect.fn("ComputerUseLeaseProxy.run")(function* <E
               outstanding.delete(key);
             }
           }
-          yield* options.output(admitDriverReplyScreenshots(line));
+          yield* options.output(admitDriverReplyScreenshots(line), {
+            tool: message?.method === undefined ? request?.tool : undefined,
+          });
         }),
       ),
       // A driver that exits on its own cannot be trusted with the rest of the control. A helper

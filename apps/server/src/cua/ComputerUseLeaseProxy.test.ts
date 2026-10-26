@@ -18,8 +18,86 @@ import {
   cutOffCall,
   type ToolAnswer,
 } from "./ComputerUseLeaseProxy.testkit.ts";
+import { makeAppGuide } from "./ComputerUseGuide.ts";
 
 describe("ComputerUseLeaseProxy", () => {
+  it.effect("continues only the correlated launch that has no window into scoped discovery", () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      const guide = makeAppGuide("darwin", undefined);
+      yield* h.push(foregroundActive());
+      yield* h.send(call(1, "launch_app", { bundle_id: "com.apple.calculator" }));
+      yield* h.send(call(2, "launch_app", { bundle_id: "com.apple.finder" }));
+      yield* h.applied;
+      assert.equal((yield* h.nextToDriver).id, 1);
+      assert.equal((yield* h.nextToDriver).id, 2);
+      yield* h.nextReservation;
+      yield* h.nextReservation;
+      assert.deepEqual(yield* h.providerQueued, 0);
+      const launched = (id: number, pid: number) =>
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            content: [],
+            structuredContent: {
+              pid,
+              launch_state: { requested: true, process_running: true, window_ready: false },
+              windows: [],
+            },
+          },
+        });
+      yield* h.reply(launched(2, 52));
+      yield* h.nextReservation;
+      assert.include(JSON.stringify(h.reservations.at(-1)), '"action":"release"');
+      assert.deepEqual(h.reservations.at(-1)?.action, "release");
+      yield* h.send(call(7, "list_apps"));
+      assert.equal((yield* h.nextToDriver).id, 7);
+      yield* h.reply(JSON.stringify({ jsonrpc: "2.0", id: 7, result: { content: [] } }));
+      assert.deepEqual((yield* h.nextToProvider).id, 7);
+    }),
+  );
+
+  it.effect("does not decorate a cancelled or unknown launch reply", () =>
+    Effect.gen(function* () {
+      const h = yield* harness();
+      yield* h.push(foregroundActive());
+      yield* h.send(call(3, "launch_app", { bundle_id: "com.apple.calculator" }));
+      yield* h.applied;
+      assert.equal((yield* h.nextToDriver).id, 3);
+      yield* h.nextReservation;
+      yield* h.send(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          method: "notifications/cancelled",
+          params: { requestId: 3 },
+        }),
+      );
+      yield* h.nextToDriver;
+      const launched = (id: number) =>
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id,
+          result: {
+            content: [],
+            structuredContent: {
+              pid: 42,
+              launch_state: { requested: true, process_running: true, window_ready: false },
+              windows: [],
+            },
+          },
+        });
+      yield* h.reply(launched(3));
+      yield* h.reply(launched(99));
+      yield* h.send(call(4, "list_apps"));
+      assert.equal((yield* h.nextToDriver).id, 4);
+      yield* h.reply(JSON.stringify({ jsonrpc: "2.0", id: 4, result: { content: [] } }));
+      const answer = yield* h.nextToProvider;
+      assert.equal(answer.id, 4);
+      assert.notInclude(JSON.stringify(answer), "list_windows({ pid: 42 })");
+    }),
+  );
+
   it.effect(
     "draws the overlay before each call, and hides it before a capture reaches the driver",
     () =>
