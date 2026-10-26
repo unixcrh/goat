@@ -24,41 +24,17 @@ const state = vi.hoisted(() => ({
   >,
   launches: null as unknown as Atom.Writable<unknown>,
 }));
-vi.mock("@tanstack/react-router", async (original) => ({
-  ...(await original<typeof import("@tanstack/react-router")>()),
-  useNavigate: () => vi.fn(),
-}));
+vi.mock(import("@tanstack/react-router"), { spy: true });
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: (command: unknown) => command }));
 vi.mock("../../connection/onboarding", () => ({ connectSshEnvironment: state.connect }));
-vi.mock("../../state/entities", async (original) => ({
-  ...(await original<typeof import("../../state/entities")>()),
-  useThreadShells: () => [],
-}));
-vi.mock("../../state/environments", async (original) => ({
-  ...(await original<typeof import("../../state/environments")>()),
-  useEnvironments: () => ({
-    environments: [
-      {
-        environmentId: "dispatcher",
-        label: "Fixture dispatcher",
-        connection: { phase: "connected" },
-        serverConfig: null,
-      },
-    ],
-  }),
-}));
-vi.mock("../../state/presentation", async (original) => ({
-  ...(await original<typeof import("../../state/presentation")>()),
-  environmentPresentations: {
-    get presentationsAtom() {
-      return state.presentations;
-    },
-  },
-}));
-vi.mock("../../state/server", async (original) => ({
-  ...(await original<typeof import("../../state/server")>()),
-  serverEnvironment: { remoteLaunches: () => state.launches },
-}));
+vi.mock(import("../../state/entities"), { spy: true });
+vi.mock(import("../../state/environments"), { spy: true });
+vi.mock(import("../../state/server"), { spy: true });
+import { useNavigate } from "@tanstack/react-router";
+import { useThreadShells } from "../../state/entities";
+import { useEnvironments } from "../../state/environments";
+import { environmentPresentations } from "../../state/presentation";
+import { serverEnvironment } from "../../state/server";
 vi.mock("../ui/toast", () => ({ toastManager: { add: state.toast } }));
 import { RemoteLaunchesSettings } from "./RemoteLaunchesSettings";
 
@@ -86,6 +62,7 @@ let container: HTMLDivElement;
 let mounted: boolean;
 let report: NonNullable<ConnectionOnboarding.SshConnectionInput["onPreparationProgress"]>;
 let gate: ReturnType<typeof makeSshProvisionGate>;
+let restorePresentations: () => void;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal(
@@ -106,6 +83,23 @@ beforeEach(() => {
   state.launches = Atom.make<unknown>(
     AsyncResult.success({ launches: [launch], truncated: false }),
   );
+  vi.mocked(useNavigate).mockReturnValue(vi.fn());
+  vi.mocked(useThreadShells).mockReturnValue([]);
+  vi.mocked(useEnvironments).mockReturnValue({
+    environments: [
+      {
+        environmentId: dispatcher,
+        label: "Fixture dispatcher",
+        connection: { phase: "connected" },
+        serverConfig: null,
+      },
+    ],
+  } as never);
+  vi.mocked(serverEnvironment.remoteLaunches).mockImplementation(() => state.launches as never);
+  const presentations = vi
+    .spyOn(environmentPresentations, "presentationsAtom", "get")
+    .mockImplementation(() => state.presentations as never);
+  restorePresentations = () => presentations.mockRestore();
   registry = AtomRegistry.make();
   container = document.createElement("div");
   document.body.append(container);
@@ -114,6 +108,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   if (mounted) await act(async () => root.unmount());
+  restorePresentations();
   registry.dispose();
   container.remove();
   delete (window as { desktopBridge?: unknown }).desktopBridge;

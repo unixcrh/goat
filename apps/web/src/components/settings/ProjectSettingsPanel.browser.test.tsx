@@ -51,77 +51,66 @@ const state = vi.hoisted(() => ({
   toast: vi.fn(),
 }));
 
-// Session grants come from the server; each test drives them through these atoms.
-vi.mock(import("@goat/client-runtime/state/session"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    createEnvironmentSessionAtoms: ((
-      ...args: Parameters<typeof actual.createEnvironmentSessionAtoms>
-    ) => ({
-      ...actual.createEnvironmentSessionAtoms(...args),
-      sessionStateAtom: (id: EnvironmentId) => state.sessions.get(id)!,
-    })) as typeof actual.createEnvironmentSessionAtoms,
-  };
-});
-vi.mock(import("~/state/environments"), async (original) => ({
-  ...(await original()),
-  useEnvironments: (() => ({ environments })) as never,
-  usePrimaryEnvironmentId: () => primaryId,
+// Web state/session captures these functions during static import, including through environments, server, and useSettings.
+const actualSession = await vi.hoisted(() =>
+  vi.importActual<typeof import("@goat/client-runtime/state/session")>(
+    "@goat/client-runtime/state/session",
+  ),
+);
+vi.mock(import("@goat/client-runtime/state/session"), () => ({
+  ...actualSession,
+  createEnvironmentSessionAtoms: ((
+    ...args: Parameters<typeof actualSession.createEnvironmentSessionAtoms>
+  ) => ({
+    ...actualSession.createEnvironmentSessionAtoms(...args),
+    sessionStateAtom: (id: EnvironmentId) => state.sessions.get(id)!,
+  })) as typeof actualSession.createEnvironmentSessionAtoms,
 }));
-vi.mock(import("~/state/entities"), async (original) => ({
-  ...(await original()),
-  useProjects: (() => state.projects) as never,
-  useThreadShells: () => [],
-  waitForProjectRemoval: async () => true,
-}));
-vi.mock(import("~/state/projects"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    projectEnvironment: {
-      ...actual.projectEnvironment,
-      update: "update",
-      delete: "delete",
-    } as unknown as typeof actual.projectEnvironment,
-  };
-});
-vi.mock(import("~/state/use-atom-command"), async (original) => ({
-  ...(await original()),
-  useAtomCommand: ((command: "update" | "delete") => state[command]) as never,
-}));
-vi.mock(import("~/hooks/useSettings"), async (original) => ({
-  ...(await original()),
-  useClientSettings: ((selector?: (settings: typeof DEFAULT_CLIENT_SETTINGS) => unknown) =>
-    selector ? selector(DEFAULT_CLIENT_SETTINGS) : DEFAULT_CLIENT_SETTINGS) as never,
-}));
-vi.mock(import("~/localApi"), async (original) => ({
-  ...(await original()),
-  readLocalApi: (() => ({ dialogs: { confirm: state.confirm } })) as never,
-}));
-vi.mock(import("~/lib/composerDraftUploads"), async (original) => ({
-  ...(await original()),
-  releaseProjectDraftUploads: state.releaseUploads,
-}));
+vi.mock(import("~/state/environments"), { spy: true });
+vi.mock(import("~/state/entities"), { spy: true });
+vi.mock(import("~/state/use-atom-command"), { spy: true });
+vi.mock(import("~/hooks/useSettings"), { spy: true });
+vi.mock(import("~/localApi"), { spy: true });
+vi.mock(import("~/lib/composerDraftUploads"), { spy: true });
+vi.mock(import("../ui/toast"), { spy: true });
+vi.mock(import("./ProjectDefaultsSettings"), { spy: true });
+vi.mock(import("./ProjectActionsSettings"), { spy: true });
+vi.mock(import("../files/projectFilesQueryState"), { spy: true });
+import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+import { useProjects, useThreadShells, waitForProjectRemoval } from "~/state/entities";
+import { projectEnvironment } from "~/state/projects";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { useClientSettings } from "~/hooks/useSettings";
+import { readLocalApi } from "~/localApi";
+import { releaseProjectDraftUploads } from "~/lib/composerDraftUploads";
+import { toastManager } from "../ui/toast";
+import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
+import { ProjectActionsSettings } from "./ProjectActionsSettings";
+import { getProjectFileQueryAtom } from "../files/projectFilesQueryState";
+vi.mocked(useEnvironments).mockImplementation((() => ({ environments })) as never);
+vi.mocked(usePrimaryEnvironmentId).mockImplementation(() => primaryId);
+vi.mocked(useProjects).mockImplementation((() => state.projects) as never);
+vi.mocked(useThreadShells).mockReturnValue([]);
+vi.mocked(waitForProjectRemoval).mockResolvedValue(true);
+vi.mocked(useAtomCommand).mockImplementation(((command: unknown) => {
+  if (command === projectEnvironment.update) return state.update;
+  if (command === projectEnvironment.delete) return state.delete;
+  // SettingsRow also acquires unused server-settings commands; the original fixture left those unset.
+  return undefined as never;
+}) as typeof useAtomCommand);
+vi.mocked(useClientSettings).mockImplementation(((
+  selector?: (settings: typeof DEFAULT_CLIENT_SETTINGS) => unknown,
+) => (selector ? selector(DEFAULT_CLIENT_SETTINGS) : DEFAULT_CLIENT_SETTINGS)) as never);
+vi.mocked(readLocalApi).mockImplementation((() => ({
+  dialogs: { confirm: state.confirm },
+})) as never);
+vi.mocked(releaseProjectDraftUploads).mockImplementation(state.releaseUploads);
 // No toaster is mounted in these tests; the guard's error toast is read at this seam.
-vi.mock(import("../ui/toast"), async (original) => {
-  const actual = await original();
-  return { ...actual, toastManager: { ...actual.toastManager, add: state.toast } };
-});
+vi.mocked(toastManager.add).mockImplementation(state.toast);
 // These sections have separate data sources and their own tests.
-vi.mock(import("./ProjectDefaultsSettings"), async (original) => ({
-  ...(await original()),
-  ProjectDefaultsSettings: (() => null) as never,
-}));
-vi.mock(import("./ProjectActionsSettings"), async (original) => ({
-  ...(await original()),
-  ProjectActionsSettings: (() => null) as never,
-}));
-
-vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
-  ...(await original()),
-  getProjectFileQueryAtom: () => missingProjectFile,
-}));
+vi.mocked(ProjectDefaultsSettings).mockReturnValue(null as never);
+vi.mocked(ProjectActionsSettings).mockReturnValue(null as never);
+vi.mocked(getProjectFileQueryAtom).mockImplementation(() => missingProjectFile);
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";

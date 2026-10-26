@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import { createElement, type ComponentProps, type ReactNode } from "react";
 import { vi } from "vite-plus/test";
 import { Atom } from "effect/reactivity";
 import * as Option from "effect/Option";
@@ -55,28 +55,15 @@ vi.mock("/src/components/ui/toast", () => ({
   toastManager: { add: state.toast },
   stackedThreadToast: (v: unknown) => v,
 }));
-vi.mock("@tanstack/react-router", async (original) => ({
-  ...(await original<typeof import("@tanstack/react-router")>()),
-  useRouter: () => ({ latestLocation: { pathname: "/", state: {} } }),
-  useNavigate: () => state.navigate,
-  useLocation: ({ select }: { select: (v: unknown) => unknown }) =>
-    select({ href: "/", state: {} }),
-  useParams: () => ({}),
-}));
-vi.mock("/src/hooks/useSettings", async (original) => ({
-  ...(await original<typeof import("~/hooks/useSettings")>()),
-  useEnvironmentSettings: () => ({
-    ...DEFAULT_SERVER_SETTINGS,
-    ...DEFAULT_CLIENT_SETTINGS,
-    ...(state.data!.realComposer
-      ? { providerInstances: { antigravity: { driver: "antigravity", enabled: true } } }
-      : {}),
-  }),
-  useEnvironmentIdentificationMode: () => "none",
-  useClientSettings: (select?: (settings: typeof DEFAULT_CLIENT_SETTINGS) => unknown) =>
-    select ? select(DEFAULT_CLIENT_SETTINGS) : DEFAULT_CLIENT_SETTINGS,
-  useClientSettingsHydrated: () => true,
-}));
+vi.mock(import("@tanstack/react-router"), { spy: true });
+import { useRouter, useNavigate, useLocation, useParams } from "@tanstack/react-router";
+vi.mock("/src/hooks/useSettings", { spy: true });
+import {
+  useEnvironmentSettings,
+  useEnvironmentIdentificationMode,
+  useClientSettings,
+  useClientSettingsHydrated,
+} from "~/hooks/useSettings";
 vi.mock("/src/hooks/useMediaQuery", () => ({ useMediaQuery: () => false }));
 vi.mock("/src/hooks/useTheme", () => ({
   useTheme: () => ({ resolvedTheme: "light" }),
@@ -84,27 +71,12 @@ vi.mock("/src/hooks/useTheme", () => ({
 }));
 vi.mock("/src/hooks/useRemoveClonedProject", () => ({ useRemoveClonedProject: () => vi.fn() }));
 vi.mock("/src/hooks/useHandleNewThread", () => ({ useNewThreadHandler: () => vi.fn() }));
-vi.mock("/src/hooks/useThreadActions", async (original) => ({
-  ...(await original<typeof import("~/hooks/useThreadActions")>()),
-  useThreadActions: () => ({}),
-  useAcknowledgeThreadWoke: () => vi.fn(),
-}));
-vi.mock("/src/state/session", async (original) => ({
-  ...(await original<typeof import("~/state/session")>()),
-  useEnvironmentScope: () => true,
-  readEnvironmentScope: () => true,
-  readPreparedConnection: () => Option.none(),
-}));
-vi.mock("/src/state/query", async (original) => ({
-  ...(await original<typeof import("~/state/query")>()),
-  useEnvironmentQuery: () => ({
-    data: null,
-    isPending: false,
-    isSuccess: true,
-    error: null,
-    refresh: () => {},
-  }),
-}));
+vi.mock("/src/hooks/useThreadActions", { spy: true });
+import { useThreadActions, useAcknowledgeThreadWoke } from "~/hooks/useThreadActions";
+vi.mock("/src/state/session", { spy: true });
+import { useEnvironmentScope, readEnvironmentScope, readPreparedConnection } from "~/state/session";
+vi.mock("/src/state/query", { spy: true });
+import { useEnvironmentQuery } from "~/state/query";
 vi.mock("/src/state/use-orchestration-command", () => ({
   useOrchestrationCommand: () => state.normal,
 }));
@@ -117,64 +89,45 @@ vi.mock("/src/state/use-atom-command", () => ({
         ? state.retry
         : state.noopCommand,
 }));
-vi.mock("/src/state/terminalSessions", async (original) => ({
-  ...(await original<typeof import("~/state/terminalSessions")>()),
-  useKnownTerminalSessions: () => null,
-  useThreadRunningTerminalIds: () => [],
-}));
-vi.mock("/src/state/projectClones", async (original) => ({
-  ...(await original<typeof import("~/state/projectClones")>()),
-  useProjectClone: () => null,
-}));
-vi.mock("/src/state/device", async (original) => ({
-  ...(await original<typeof import("~/state/device")>()),
-  useDeviceState: () => ({
-    state: { onboardingCompleted: false, hosts: [], sessions: {} },
-    isReady: true,
-  }),
-}));
-vi.mock("/src/state/environments", async (original) => ({
-  ...(await original<typeof import("~/state/environments")>()),
-  useEnvironments: () => ({
-    environments: [
-      state.primaryConnection
-        ? { ...state.data!.primary, connection: state.primaryConnection }
-        : state.data!.primary,
-    ],
-  }),
-  usePrimaryEnvironment: () => state.data!.primary,
-  usePrimaryEnvironmentId: () => local,
-  useEnvironment: () => state.data!.primary,
-  useEnvironmentProviders: () =>
-    new Map([[local, state.data!.primary.serverConfig?.providers ?? []]]),
-}));
-vi.mock("/src/state/entities", async (original) => ({
-  ...(await original<typeof import("~/state/entities")>()),
-  useProject: () => state.data!.project,
-  useProjects: () => [state.data!.project],
-  useThreadShell: () => null,
-  useThreadProjection: () => null,
-  useThreadStatus: () => null,
-  useThreadHistory: () => ({ hasMoreHistory: false }),
-  useThreadVisibleTurnItems: () => state.empty,
-  useThreadCheckpointSummaries: () => state.empty,
-  useThreadRefs: () => state.empty,
-  useEnvironmentThreadRefs: () => state.empty,
-  useChildThreadInputs: () => state.empty,
-  useEnvironmentSupportsServerBrowser: () => false,
-  resolveThreadDetailRef: () => null,
-  waitForThreadShell: state.shell,
-}));
+vi.mock("/src/state/terminalSessions", { spy: true });
+import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "~/state/terminalSessions";
+vi.mock("/src/state/projectClones", { spy: true });
+import { useProjectClone } from "~/state/projectClones";
+vi.mock("/src/state/device", { spy: true });
+import { useDeviceState } from "~/state/device";
+vi.mock("/src/state/environments", { spy: true });
+import {
+  useEnvironments,
+  usePrimaryEnvironment,
+  usePrimaryEnvironmentId,
+  useEnvironment,
+  useEnvironmentProviders,
+} from "~/state/environments";
+vi.mock("/src/state/entities", { spy: true });
+import {
+  useProject,
+  useProjects,
+  useThreadShell,
+  useThreadProjection,
+  useThreadStatus,
+  useThreadHistory,
+  useThreadVisibleTurnItems,
+  useThreadCheckpointSummaries,
+  useThreadRefs,
+  useEnvironmentThreadRefs,
+  useChildThreadInputs,
+  useEnvironmentSupportsServerBrowser,
+  resolveThreadDetailRef,
+  waitForThreadShell,
+} from "~/state/entities";
 vi.mock("/src/hooks/useLoadBalancedEnvironment", () => ({
   useLoadBalancedEnvironment: () => ({ refresh: () => {}, pending: false, environmentId: null }),
 }));
 vi.mock("/src/hooks/useScratchProject", () => ({
   useScratchProject: () => ({ scratchWorkspaceRootFor: () => null, openScratchProject: vi.fn() }),
 }));
-vi.mock("/src/remoteOpen", async (original) => ({
-  ...(await original<typeof import("~/remoteOpen")>()),
-  useRemoteOpenState: () => ({}),
-}));
+vi.mock("/src/remoteOpen", { spy: true });
+import { useRemoteOpenState } from "~/remoteOpen";
 vi.mock("/src/components/chat/useAutoBalanceUpdateBanner", () => ({
   useAutoBalanceUpdateBanner: () => null,
 }));
@@ -196,20 +149,23 @@ vi.mock("/src/components/ui/sidebar", () => ({
   useSidebar: () => ({ state: "expanded", isMobile: false }),
   SidebarInset: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
-// Browser mocks snapshot exports; forward method reads to the registry under test.
-vi.mock("/src/rpc/atomRegistry", async (original) => {
-  const actual = await original<typeof import("~/rpc/atomRegistry")>();
-  state.registry = actual.appAtomRegistry;
-  return {
-    ...actual,
-    appAtomRegistry: new Proxy(actual.appAtomRegistry, {
-      get: (_target, key) => {
-        const value = Reflect.get(state.registry!, key);
-        return typeof value === "function" ? value.bind(state.registry) : value;
-      },
-    }),
-  };
+const { actualAtomReact, seedRegistry } = await vi.hoisted(async () => {
+  const actualAtomReact =
+    await vi.importActual<typeof import("@effect/atom-react")>("@effect/atom-react");
+  const { AtomRegistry } = await import("effect/reactivity");
+  return { actualAtomReact, seedRegistry: AtomRegistry.make() };
 });
+// Both exports share one registry; the Proxy must observe each test's get interception.
+vi.mock("/src/rpc/atomRegistry", () => ({
+  appAtomRegistry: new Proxy(seedRegistry, {
+    get: (target, key) => {
+      const value = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }),
+  AppAtomRegistryProvider: ({ children }: { children: ReactNode }) =>
+    createElement(actualAtomReact.RegistryContext.Provider, { value: seedRegistry }, children),
+}));
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { environmentCatalog } from "~/connection/catalog";
 import { vcsEnvironment } from "~/state/vcs";
@@ -218,20 +174,87 @@ import {
   primaryServerKeybindingsAtom,
   environmentServerConfigsAtom,
 } from "~/state/server";
-vi.mock("@effect/atom-react", async (original) => {
-  const actual = await original<typeof import("@effect/atom-react")>();
-  return {
-    ...actual,
-    useAtomValue: (atom: Atom.Atom<unknown>) => {
-      if (atom === environmentCatalog.catalogValueAtom) return state.data!.catalog;
-      if (atom === primaryServerAvailableEditorsAtom) return [];
-      if (atom === primaryServerKeybindingsAtom) return DEFAULT_RESOLVED_KEYBINDINGS;
-      if (atom === environmentServerConfigsAtom) return new Map();
-      if (atom === vcsEnvironment.sshWorkspaceLaunch.permissionAtom(local)) return true;
-      return actual.useAtomValue(atom);
-    },
-  };
-});
+vi.mock("@effect/atom-react", () => ({
+  ...actualAtomReact,
+  useAtomValue: (atom: Atom.Atom<unknown>) => {
+    if (atom === environmentCatalog.catalogValueAtom) return state.data!.catalog;
+    if (atom === primaryServerAvailableEditorsAtom) return [];
+    if (atom === primaryServerKeybindingsAtom) return DEFAULT_RESOLVED_KEYBINDINGS;
+    if (atom === environmentServerConfigsAtom) return new Map();
+    if (atom === vcsEnvironment.sshWorkspaceLaunch.permissionAtom(local)) return true;
+    return actualAtomReact.useAtomValue(atom);
+  },
+}));
+function installSshMocks() {
+  vi.mocked(useRouter).mockImplementation((() => ({
+    latestLocation: { pathname: "/", state: {} },
+  })) as never);
+  vi.mocked(useNavigate).mockImplementation((() => state.navigate) as never);
+  vi.mocked(useLocation).mockImplementation((({ select }: { select: (v: unknown) => unknown }) =>
+    select({ href: "/", state: {} })) as never);
+  vi.mocked(useParams).mockImplementation((() => ({})) as never);
+  vi.mocked(useEnvironmentSettings).mockImplementation((() => ({
+    ...DEFAULT_SERVER_SETTINGS,
+    ...DEFAULT_CLIENT_SETTINGS,
+    ...(state.data!.realComposer
+      ? { providerInstances: { antigravity: { driver: "antigravity", enabled: true } } }
+      : {}),
+  })) as never);
+  vi.mocked(useEnvironmentIdentificationMode).mockReturnValue("none");
+  vi.mocked(useClientSettings).mockImplementation(((
+    select?: (settings: typeof DEFAULT_CLIENT_SETTINGS) => unknown,
+  ) => (select ? select(DEFAULT_CLIENT_SETTINGS) : DEFAULT_CLIENT_SETTINGS)) as never);
+  vi.mocked(useClientSettingsHydrated).mockImplementation(() => true);
+  vi.mocked(useThreadActions).mockImplementation((() => ({})) as never);
+  vi.mocked(useAcknowledgeThreadWoke).mockImplementation((() => vi.fn()) as never);
+  vi.mocked(useEnvironmentScope).mockImplementation(() => true);
+  vi.mocked(readEnvironmentScope).mockImplementation(() => true);
+  vi.mocked(readPreparedConnection).mockImplementation((() => Option.none()) as never);
+  vi.mocked(useEnvironmentQuery).mockImplementation((() => ({
+    data: null,
+    isPending: false,
+    isSuccess: true,
+    error: null,
+    refresh: () => {},
+  })) as never);
+  vi.mocked(useKnownTerminalSessions).mockImplementation(() => null);
+  vi.mocked(useThreadRunningTerminalIds).mockImplementation((() => []) as never);
+  vi.mocked(useProjectClone).mockImplementation(() => null);
+  vi.mocked(useDeviceState).mockImplementation((() => ({
+    state: { onboardingCompleted: false, hosts: [], sessions: {} },
+    isReady: true,
+  })) as never);
+  vi.mocked(useEnvironments).mockImplementation((() => ({
+    environments: [
+      state.primaryConnection
+        ? { ...state.data!.primary, connection: state.primaryConnection }
+        : state.data!.primary,
+    ],
+  })) as never);
+  vi.mocked(usePrimaryEnvironment).mockImplementation((() => state.data!.primary) as never);
+  vi.mocked(usePrimaryEnvironmentId).mockImplementation((() => local) as never);
+  vi.mocked(useEnvironment).mockImplementation((() => state.data!.primary) as never);
+  vi.mocked(useEnvironmentProviders).mockImplementation(
+    (() => new Map([[local, state.data!.primary.serverConfig?.providers ?? []]])) as never,
+  );
+  vi.mocked(useProject).mockImplementation((() => state.data!.project) as never);
+  vi.mocked(useProjects).mockImplementation((() => [state.data!.project]) as never);
+  vi.mocked(useThreadShell).mockImplementation(() => null);
+  vi.mocked(useThreadProjection).mockImplementation(() => null);
+  vi.mocked(useThreadStatus).mockReturnValue(null as never);
+  vi.mocked(useThreadHistory).mockImplementation((() => ({ hasMoreHistory: false })) as never);
+  vi.mocked(useThreadVisibleTurnItems).mockImplementation(() => state.empty);
+  vi.mocked(useThreadCheckpointSummaries).mockImplementation(() => state.empty);
+  vi.mocked(useThreadRefs).mockImplementation(() => state.empty);
+  vi.mocked(useEnvironmentThreadRefs).mockImplementation(() => state.empty);
+  vi.mocked(useChildThreadInputs).mockImplementation(() => state.empty);
+  vi.mocked(useEnvironmentSupportsServerBrowser).mockImplementation(() => false);
+  vi.mocked(resolveThreadDetailRef).mockImplementation(() => null);
+  vi.mocked(waitForThreadShell).mockImplementation((...args) => state.shell(...args));
+  vi.mocked(useRemoteOpenState).mockImplementation((() => ({})) as never);
+}
+state.registry = seedRegistry;
+installSshMocks();
 // Loaded here, after the mocks above and outside any test, so the first test does not spend its
 // timeout importing the chat view graph on a busy CI runner.
 const { ThreadRouteView } = await import("~/components/ThreadRouteView");
@@ -325,6 +348,7 @@ export async function setupSshComposer(realComposer = false) {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
+  installSshMocks();
   const { selection, project, primary } = (state.data = createSshData(realComposer));
   state.primaryConnection = null;
   state.noopCommand.mockReset().mockResolvedValue({ _tag: "Success", value: { providers: [] } });

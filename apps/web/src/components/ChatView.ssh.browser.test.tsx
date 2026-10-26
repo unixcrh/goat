@@ -11,6 +11,7 @@ import {
   deferred,
 } from "~/test/sshComposerFixture";
 import { act, fakeTimers, stubGlobal } from "../../test/render";
+import * as React from "react";
 import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -32,77 +33,72 @@ import { createEnvironmentPresentationAtoms } from "@goat/client-runtime/state/p
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import type { LegendListRef } from "@legendapp/list/react";
 import type { MessagesTimeline } from "./chat/MessagesTimeline";
+import { resolveTimelineIsAtEnd } from "./chat/MessagesTimeline.logic";
 import type { ChatComposer, ChatComposerHandle } from "./chat/ChatComposer";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import ChatView from "./ChatView";
 import * as chatViewLogic from "./ChatView.logic";
-// Browser module namespaces cannot be spied on, so expose the scheduler as a mock that keeps its real behavior.
-vi.mock("./ChatView.logic", async (original) => {
-  const actual = await original<typeof import("./ChatView.logic")>();
-  return {
-    ...actual,
-    scheduleEnvironmentReconnectWarning: vi.fn(actual.scheduleEnvironmentReconnectWarning),
-  };
-});
+vi.mock(import("./ChatView.logic"), { spy: true });
 // Keep the real ChatView controller and DOM events; replace only the virtualizer boundary.
-vi.mock("./chat/MessagesTimeline", async () => {
-  const React = await import("react");
-  const { resolveTimelineIsAtEnd } = await import("./chat/MessagesTimeline.logic");
-  const listsByNode = new WeakMap<HTMLDivElement, LegendListRef>();
-  return {
-    MessagesTimeline: (props: ComponentProps<typeof MessagesTimeline>) => {
-      state.timeline = props;
-      const [version, setVersion] = React.useState(0);
-      state.mountTimeline = () => setVersion(1);
-      state.replaceTimeline = () => setVersion((current) => current + 1);
-      // Like LegendList, the ref keeps its identity across re-renders of the same list.
-      const attach = (node: HTMLDivElement | null) => {
-        state.scrollNode = node;
-        const existing = node ? listsByNode.get(node) : undefined;
-        const list = !node
-          ? null
-          : (existing ??
-            ({
-              getScrollableNode: () => node,
-              getState: () => ({
-                data: [0],
-                scroll: node.scrollTop,
-                scrollLength: 400,
-                contentLength: state.contentLength,
-                positionAtIndex: () => 0,
-                sizeAtIndex: () => state.contentLength,
-              }),
-              scrollToItem: () => Promise.resolve(),
-              scrollToEnd: () => {
-                state.scrollToEnd();
-                node.scrollTop = state.contentLength - 400;
-              },
-            } as unknown as LegendListRef));
-        if (node && list) listsByNode.set(node, list);
-        state.list = list;
-        props.listRef.current = list;
-        props.onScrollableNodeChange?.(node);
-      };
-      if (!version) return null;
-      return (
-        <div
-          key={version}
-          data-timeline
-          style={{ height: 400, overflow: "auto" }}
-          ref={attach}
-          onScroll={() => {
-            const atEnd = resolveTimelineIsAtEnd(props.listRef.current?.getState());
-            if (atEnd !== undefined) props.onIsAtEndChange(atEnd);
-          }}
-        >
-          <div style={{ height: state.contentLength }} />
-        </div>
-      );
-    },
-  };
-});
-vi.mock("./chat/ChatComposer", async () => {
-  const React = await import("react");
+// Evaluating the real virtualizer also loads UI dependencies intentionally excluded by this fixture.
+const timeline = vi.hoisted(() =>
+  vi.fn<(props: ComponentProps<typeof MessagesTimeline>) => React.JSX.Element | null>(),
+);
+vi.mock("./chat/MessagesTimeline", () => ({ MessagesTimeline: timeline }));
+const listsByNode = new WeakMap<HTMLDivElement, LegendListRef>();
+function installTimelineMock() {
+  timeline.mockImplementation((props: ComponentProps<typeof MessagesTimeline>) => {
+    state.timeline = props;
+    const [version, setVersion] = React.useState(0);
+    state.mountTimeline = () => setVersion(1);
+    state.replaceTimeline = () => setVersion((current) => current + 1);
+    // Like LegendList, the ref keeps its identity across re-renders of the same list.
+    const attach = (node: HTMLDivElement | null) => {
+      state.scrollNode = node;
+      const existing = node ? listsByNode.get(node) : undefined;
+      const list = !node
+        ? null
+        : (existing ??
+          ({
+            getScrollableNode: () => node,
+            getState: () => ({
+              data: [0],
+              scroll: node.scrollTop,
+              scrollLength: 400,
+              contentLength: state.contentLength,
+              positionAtIndex: () => 0,
+              sizeAtIndex: () => state.contentLength,
+            }),
+            scrollToItem: () => Promise.resolve(),
+            scrollToEnd: () => {
+              state.scrollToEnd();
+              node.scrollTop = state.contentLength - 400;
+            },
+          } as unknown as LegendListRef));
+      if (node && list) listsByNode.set(node, list);
+      state.list = list;
+      props.listRef.current = list;
+      props.onScrollableNodeChange?.(node);
+    };
+    if (!version) return null;
+    return (
+      <div
+        key={version}
+        data-timeline
+        style={{ height: 400, overflow: "auto" }}
+        ref={attach}
+        onScroll={() => {
+          const atEnd = resolveTimelineIsAtEnd(props.listRef.current?.getState());
+          if (atEnd !== undefined) props.onIsAtEndChange(atEnd);
+        }}
+      >
+        <div style={{ height: state.contentLength }} />
+      </div>
+    );
+  });
+}
+// ChatComposer is a memo object, so replace its export with a synchronous component delegate.
+vi.mock("./chat/ChatComposer", () => {
   return {
     ChatComposer: (props: ComponentProps<typeof ChatComposer>) => {
       state.composer = props;
@@ -146,6 +142,7 @@ vi.mock("./chat/ChatComposer", async () => {
   };
 });
 async function setup() {
+  installTimelineMock();
   vi.mocked(chatViewLogic.scheduleEnvironmentReconnectWarning).mockReset();
   return setupSshComposer();
 }

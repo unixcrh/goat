@@ -1,6 +1,6 @@
-import { EnvironmentId, ThreadId } from "@goat/contracts";
-import { AsyncResult } from "effect/reactivity";
-import { type ReactElement } from "react";
+import { AuthStandardClientScopes, EnvironmentId, ThreadId } from "@goat/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { use, type ReactElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -15,62 +15,49 @@ const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
   workspaceSearch: vi.fn(),
   filesystemMetadata: vi.fn(),
 }));
-vi.mock(import("../state/use-atom-query-runner"), async (original) => ({
-  ...(await original()),
-  useAtomQueryRunner: ((family: unknown) =>
-    family === filesystemEnvironment.getMetadata ? filesystemMetadata : workspaceSearch) as never,
-}));
+vi.mock(import("../state/use-atom-query-runner"), { spy: true });
+vi.mock(import("../state/server"), { spy: true });
+vi.mock(import("../state/session"), { spy: true });
+vi.mock(import("../remoteOpen"), { spy: true });
+vi.mock(import("./chat/MermaidDiagram"), { spy: true });
+vi.mock(import("../hooks/useSettings"), { spy: true });
+import { useAtomQueryRunner } from "../state/use-atom-query-runner";
+import { serverEnvironment } from "../state/server";
+import { useEnvironmentScope, readEnvironmentScope } from "../state/session";
+import { useRemoteOpenResolution } from "../remoteOpen";
+import { MermaidDiagram } from "./chat/MermaidDiagram";
+import { getClientSettings, useClientSettings } from "../hooks/useSettings";
 
-// Atoms derived from the server config run in the real registry over a missing config.
-vi.mock(import("../state/server"), async (original) => {
-  const actual = await original();
-  const { Atom } = await import("effect/reactivity");
-  const noConfig = Atom.make(null);
-  return {
-    ...actual,
-    serverEnvironment: { ...actual.serverEnvironment, configValueAtom: (() => noConfig) as never },
-  };
-});
-// A standard client session, so environment-owned file links can open.
-vi.mock(import("../state/session"), async (original) => {
-  const { AuthStandardClientScopes } = await import("@goat/contracts");
-  const granted = new Set<string>(AuthStandardClientScopes);
-  const hasScope = (environmentId: unknown, scope: string) =>
-    environmentId !== null && granted.has(scope);
-  return {
-    ...(await original()),
-    useEnvironmentScope: hasScope as never,
-    readEnvironmentScope: hasScope as never,
-  };
-});
-vi.mock(import("../remoteOpen"), async (original) => ({
-  ...(await original()),
-  useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
-}));
 const { renderDiagram } = vi.hoisted(() => ({
   renderDiagram: vi.fn<(source: string) => Promise<string> | undefined>(),
 }));
-// Control rendering latency without running Mermaid layout.
-vi.mock(import("./chat/MermaidDiagram"), async (original) => {
-  const { use } = await import("react");
-  return {
-    ...(await original()),
-    MermaidDiagram: ({ source }: { source: string }) => {
-      const pending = renderDiagram(source);
-      return <svg role="img" aria-label={pending ? use(pending) : "Diagram"} />;
-    },
-  };
-});
-
 const settingsOverrides = vi.hoisted(() => ({ mathRenderingEnabled: false }));
-vi.mock(import("../hooks/useSettings"), async (original) => {
-  const actual = await original();
-  type Settings = ReturnType<typeof actual.getClientSettings>;
-  function useClientSettings<T = Settings>(select?: (settings: Settings) => T): T {
-    const settings = { ...actual.getClientSettings(), ...settingsOverrides };
-    return select ? select(settings) : (settings as T);
-  }
-  return { ...actual, useClientSettings };
+vi.mocked(useAtomQueryRunner).mockImplementation(((family: unknown) =>
+  family === filesystemEnvironment.getMetadata ? filesystemMetadata : workspaceSearch) as never);
+// Atoms derived from the server config run in the real registry over a missing config.
+const noConfig = Atom.make(null);
+vi.mocked(serverEnvironment.configValueAtom).mockReturnValue(noConfig);
+// A standard client session, so environment-owned file links can open.
+const granted = new Set<string>(AuthStandardClientScopes);
+const hasScope = (environmentId: unknown, scope: string) =>
+  environmentId !== null && granted.has(scope);
+vi.mocked(useEnvironmentScope).mockImplementation(hasScope);
+vi.mocked(readEnvironmentScope).mockImplementation(hasScope);
+vi.mocked(useRemoteOpenResolution).mockReturnValue({
+  state: { mode: "local-exec" },
+  isResolved: true,
+} as never);
+// Control rendering latency without running Mermaid layout.
+vi.mocked(MermaidDiagram).mockImplementation(({ source }) => {
+  const pending = renderDiagram(source);
+  return <svg role="img" aria-label={pending ? use(pending) : "Diagram"} />;
+});
+type Settings = ReturnType<typeof getClientSettings>;
+vi.mocked(useClientSettings).mockImplementation(function <T = Settings>(
+  select?: (settings: Settings) => T,
+): T {
+  const settings = { ...getClientSettings(), ...settingsOverrides };
+  return select ? select(settings) : (settings as T);
 });
 
 import ChatMarkdown from "./ChatMarkdown";

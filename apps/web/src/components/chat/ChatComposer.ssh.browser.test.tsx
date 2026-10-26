@@ -3,20 +3,24 @@ import { act } from "../../../test/render";
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 vi.mock("./MessagesTimeline", () => ({ MessagesTimeline: () => null }));
-vi.mock("./ChatComposer", async (original) => {
-  const actual = await original<typeof import("./ChatComposer")>();
-  return {
-    ...actual,
-    ChatComposer: (props: ComponentProps<typeof actual.ChatComposer>) => {
-      state.composer = props;
-      return <actual.ChatComposer {...props} />;
-    },
-  };
-});
+const composer = vi.hoisted(() => vi.fn());
+// The real export is a memo object; fill this delegate after the fixture registers its mocks.
+vi.mock("./ChatComposer", () => ({ ChatComposer: composer }));
+const actual = await vi.importActual<typeof import("./ChatComposer")>("./ChatComposer");
+function installComposerMock() {
+  composer.mockImplementation((props: ComponentProps<typeof actual.ChatComposer>) => {
+    state.composer = props;
+    return <actual.ChatComposer {...props} />;
+  });
+}
+async function setup() {
+  installComposerMock();
+  return setupSshComposer(true);
+}
 it.each(["button", "keyboard"])(
   "allows an SSH %s send with a source-specific provider block",
   async (activation) => {
-    await using fixture = await setupSshComposer(true);
+    await using fixture = await setup();
     const { mount, container } = fixture;
     const submitButton = () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 
@@ -36,7 +40,7 @@ it.each(["button", "keyboard"])(
   },
 );
 it("retains the ordinary source-specific provider send block", async () => {
-  await using fixture = await setupSshComposer(true);
+  await using fixture = await setup();
   const { mount, container } = fixture;
   const submitButton = () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 
@@ -50,7 +54,7 @@ it("retains the ordinary source-specific provider send block", async () => {
   expect(state.launch).not.toHaveBeenCalled();
 });
 it("keeps typing and paste editable during SSH launch", async () => {
-  await using fixture = await setupSshComposer(true);
+  await using fixture = await setup();
   const { mount, container } = fixture;
   const submitButton = () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 
@@ -86,7 +90,7 @@ it("keeps typing and paste editable during SSH launch", async () => {
   expect(store().getComposerDraft(id)?.prompt).toContain("pasted");
 });
 it.each(["attachment", "fanout", "absent model"])("keeps SSH %s blocked", async (blocker) => {
-  await using fixture = await setupSshComposer(true);
+  await using fixture = await setup();
   const { mount, container, primary } = fixture;
   const submitButton = () => container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 

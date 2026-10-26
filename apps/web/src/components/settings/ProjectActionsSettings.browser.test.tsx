@@ -27,63 +27,52 @@ const state = vi.hoisted(() => ({
   readFile: vi.fn(),
   selectScope: vi.fn(),
 }));
-vi.mock(import("../../state/session"), async (original) => ({
-  ...(await original()),
-  readEnvironmentScope: () => state.allowed,
-}));
-vi.mock(import("../../state/entities"), async (original) => ({
-  ...(await original()),
-  useProjects: () => [],
-}));
-vi.mock(import("../../state/server"), async (original) => {
-  const actual = await original();
+vi.mock(import("../../state/session"), { spy: true });
+vi.mock(import("../../state/entities"), { spy: true });
+vi.mock(import("../../state/use-atom-command"), { spy: true });
+vi.mock(import("../../state/environments"), { spy: true });
+vi.mock(import("./SettingsScopeContext"), { spy: true });
+vi.mock(import("./useScopedSettings"), { spy: true });
+import { readEnvironmentScope } from "../../state/session";
+import { useProjects } from "../../state/entities";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useEnvironments } from "../../state/environments";
+import { useSettingsScope } from "./SettingsScopeContext";
+import { useScopedSettingsWriteAllowed } from "./useScopedSettings";
+vi.mocked(readEnvironmentScope).mockImplementation(() => state.allowed);
+vi.mocked(useProjects).mockReturnValue([]);
+vi.mocked(useAtomCommand).mockImplementation(((command: unknown) => {
+  if (command === serverEnvironment.updateSettings) return state.updateSettings;
+  if (command === serverEnvironment.upsertKeybinding) return state.upsertKeybinding;
+  if (command === serverEnvironment.removeKeybinding) return state.removeKeybinding;
+  throw new Error("Unexpected project-settings command");
+}) as typeof useAtomCommand);
+vi.mocked(useEnvironments).mockImplementation((() => ({
+  environments: [environment()],
+})) as never);
+vi.mocked(useSettingsScope).mockImplementation((() => {
+  const members = Array.from({ length: state.members }, (_, i) => ({
+    id: ProjectId.make(`project-${i}`),
+    environmentId,
+    workspaceRoot: `/checkout-${i}`,
+    physicalProjectKey: `checkout-${i}`,
+    scripts: state.storedScripts,
+  }));
+  const targets = members.map((member) => ({
+    environmentId,
+    projectId: member.id,
+    settings: state.settings,
+  }));
   return {
-    ...actual,
-    serverEnvironment: {
-      ...actual.serverEnvironment,
-      updateSettings: "updateSettings",
-      upsertKeybinding: "upsertKeybinding",
-      removeKeybinding: "removeKeybinding",
-    } as unknown as typeof actual.serverEnvironment,
+    scope: { kind: "project", members },
+    targets,
+    target: targets[0],
+    search: {},
+    selectScope: state.selectScope,
   };
-});
-vi.mock(import("../../state/use-atom-command"), async (original) => ({
-  ...(await original()),
-  useAtomCommand: ((command: "updateSettings" | "upsertKeybinding" | "removeKeybinding") =>
-    state[command]) as never,
-}));
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
-  useEnvironments: (() => ({ environments: [environment()] })) as never,
-}));
-vi.mock(import("./SettingsScopeContext"), async (original) => ({
-  ...(await original()),
-  useSettingsScope: (() => {
-    const members = Array.from({ length: state.members }, (_, i) => ({
-      id: ProjectId.make(`project-${i}`),
-      environmentId,
-      workspaceRoot: `/checkout-${i}`,
-      physicalProjectKey: `checkout-${i}`,
-      scripts: state.storedScripts,
-    }));
-    const targets = members.map((member) => ({
-      environmentId,
-      projectId: member.id,
-      settings: state.settings,
-    }));
-    return {
-      scope: { kind: "project", members },
-      targets,
-      target: targets[0],
-      search: {},
-      selectScope: state.selectScope,
-    };
-  }) as never,
-}));
-vi.mock(import("./useScopedSettings"), async (original) => ({
-  ...(await original()),
-  useScopedSettingsWriteAllowed: () => state.allowed,
-}));
+}) as never);
+vi.mocked(useScopedSettingsWriteAllowed).mockImplementation(() => state.allowed);
 vi.mock(import("../../hooks/useGoatProjectFileScripts"), () => ({
   useGoatProjectFileState: (id, cwd) => {
     state.readFile(id, cwd);
@@ -91,20 +80,19 @@ vi.mock(import("../../hooks/useGoatProjectFileScripts"), () => ({
   },
 }));
 // Scope/permission inheritance has its own coverage; keep this suite on action rendering and persisted writes.
-vi.mock(import("./settingsLayout"), async (original) => ({
-  ...(await original()),
-  SettingsSection: (({ children }: { children: ReactNode }) => (
-    <section>{children}</section>
-  )) as never,
-  SettingsRow: ({ title, description, control, children }) => (
-    <div>
-      <h3>{title}</h3>
-      <div>{description}</div>
-      {control}
-      {children}
-    </div>
-  ),
-}));
+vi.mock(import("./settingsLayout"), { spy: true });
+import { SettingsSection, SettingsRow } from "./settingsLayout";
+vi.mocked(SettingsSection).mockImplementation((({ children }: { children: ReactNode }) => (
+  <section>{children}</section>
+)) as never);
+vi.mocked(SettingsRow).mockImplementation(({ title, description, control, children }) => (
+  <div>
+    <h3>{title}</h3>
+    <div>{description}</div>
+    {control}
+    {children}
+  </div>
+));
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 const environmentId = EnvironmentId.make("remote");
 function environment() {
