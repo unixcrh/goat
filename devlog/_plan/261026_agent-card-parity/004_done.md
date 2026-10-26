@@ -20,7 +20,9 @@ floating player's Open in panel / Pop out / Close actions; one cursor mark for b
   live small card; Close then "Agents on screen" restore. Found and fixed: agent tabs stalled (15 s hover
   timeouts) when no view showed them -> AgentTabPainting.
 - CI: goat-ci-result SUCCESS on 3435183d1e; goat-ci all on dev success on 0e024dfd10 (run 40254049764).
-- Deploy: goat-nightly dispatched for 0e024dfd10 with publish=true (run 40257948425).
+- Deploy: goat-nightly run 40257948425 (sha 0e024dfd10, publish=true) succeeded and published
+  GOAT Nightly 0.1.2-nightly.20261026.274 (0e024dfd1001) to goat-si/goat-releases at 2026-10-26T03:31:35Z.
+  Stable promotion is left to its 24 h schedule.
 
 ## Decisions
 
