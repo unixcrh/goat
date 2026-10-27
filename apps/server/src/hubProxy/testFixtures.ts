@@ -215,6 +215,7 @@ export const startNode = Effect.fnUntraced(function* (
   const sockets: Array<Socket.Socket> = [];
   const shellRequests = yield* Queue.unbounded<number>();
   const streamEnded = yield* Queue.unbounded<void>();
+  const socketEnded = yield* Queue.unbounded<void>();
   const uploadStarted = yield* Queue.unbounded<void>();
   const uploadReceived = yield* Queue.unbounded<number>();
   const uploadAborted = yield* Queue.unbounded<number>();
@@ -279,6 +280,7 @@ export const startNode = Effect.fnUntraced(function* (
             Object.defineProperty(wrapped, "upgrade", { value: Effect.succeed(observed) });
             return yield* httpEffect.pipe(
               Effect.provideService(HttpServerRequest.HttpServerRequest, wrapped),
+              Effect.ensuring(Queue.offer(socketEnded, undefined)),
             );
           }
           if (holdUploads && path?.startsWith("/api/attachments/upload/")) {
@@ -343,6 +345,7 @@ export const startNode = Effect.fnUntraced(function* (
     handshakes,
     shellRequests,
     streamEnded,
+    socketEnded,
     uploadStarted,
     uploadReceived,
     uploadAborted,
