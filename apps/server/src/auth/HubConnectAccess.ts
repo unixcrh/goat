@@ -1,3 +1,4 @@
+import type * as Scope from "effect/Scope";
 import { AuthHubProxyScope, type AuthEnvironmentScope } from "@goat/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -49,7 +50,7 @@ export class HubConnectAccess extends Context.Service<
   {
     readonly current: Effect.Effect<AccessState>;
     readonly state: SubscriptionRef.SubscriptionRef<AccessState>;
-    readonly initializePolicy: (allowed: boolean) => Effect.Effect<void, HubConnectAccessError>;
+    readonly awaitRecovery: Effect.Effect<void>;
     readonly withPolicy: <A, E, R>(
       use: (state: AccessState) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
@@ -57,6 +58,9 @@ export class HubConnectAccess extends Context.Service<
       allowed: boolean,
       commit: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | HubConnectAccessError, R>;
+    readonly subscribeDenial: (
+      credential: Credential,
+    ) => Effect.Effect<Effect.Effect<void>, never, Scope.Scope>;
     readonly awaitDenial: (credential: Credential) => Effect.Effect<void>;
   }
 >()("goat/auth/HubConnectAccess") {}
@@ -161,25 +165,11 @@ const make = Effect.gen(function* () {
       );
   }
   const service: HubConnectAccess["Service"] = {
-    initializePolicy: Effect.fn("HubConnectAccess.initializePolicy")(function* (allowed) {
-      const ready = SubscriptionRef.changes(state).pipe(
-        Stream.filter((value) => !value.fenced),
-        Stream.runHead,
-      );
-      yield* ready;
-      yield* service.commitPolicy(allowed, Effect.void).pipe(
-        Effect.catchTags({
-          HubConnectAccessError: (cause) =>
-            SubscriptionRef.get(state).pipe(
-              Effect.flatMap((value) =>
-                value.fenced
-                  ? ready.pipe(Effect.andThen(service.commitPolicy(allowed, Effect.void)))
-                  : Effect.fail(cause),
-              ),
-            ),
-        }),
-      );
-    }),
+    awaitRecovery: SubscriptionRef.changes(state).pipe(
+      Stream.filter((value) => !value.fenced),
+      Stream.runHead,
+      Effect.asVoid,
+    ),
     current: SubscriptionRef.get(state),
     state,
     withPolicy: Effect.fn("HubConnectAccess.withPolicy")((use) =>
@@ -208,19 +198,19 @@ const make = Effect.gen(function* () {
         ),
       ),
     ),
-    awaitDenial: Effect.fn("HubConnectAccess.awaitDenial")(function* (credential) {
-      if (!isPrivilegedConnect(credential)) return yield* Effect.never;
-      return yield* Effect.scoped(
-        Effect.gen(function* () {
-          const subscription = yield* PubSub.subscribe(state.pubsub);
-          if (!admits(credential, yield* SubscriptionRef.get(state))) return;
-          yield* Stream.fromSubscription(subscription).pipe(
-            Stream.filter((value) => !admits(credential, value)),
-            Stream.runHead,
-          );
-        }),
+    subscribeDenial: Effect.fn("HubConnectAccess.subscribeDenial")(function* (credential) {
+      if (!isPrivilegedConnect(credential)) return Effect.never;
+      const subscription = yield* PubSub.subscribe(state.pubsub);
+      if (!admits(credential, yield* SubscriptionRef.get(state))) return Effect.void;
+      return Stream.fromSubscription(subscription).pipe(
+        Stream.filter((value) => !admits(credential, value)),
+        Stream.runHead,
+        Effect.asVoid,
       );
     }),
+    awaitDenial: Effect.fn("HubConnectAccess.awaitDenial")((credential) =>
+      Effect.scoped(service.subscribeDenial(credential).pipe(Effect.flatMap((stop) => stop))),
+    ),
   };
   return HubConnectAccess.of(service);
 });

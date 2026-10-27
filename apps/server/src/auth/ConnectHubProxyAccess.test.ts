@@ -210,7 +210,7 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
-it.effect("mint and exchange cannot overtake an in-flight policy commit", () =>
+it.effect("a mint queued behind enable receives the newly enabled grant", () =>
   Effect.gen(function* () {
     const { access, auth } = yield* setup;
     const entered = yield* Deferred.make<void>();
@@ -263,41 +263,39 @@ const openServer = Effect.fn("test.openConnectServer")(function* (fs?: FileSyste
   };
 });
 
-it.effect(
-  "a persistent fence rejects old credentials after scope cancellation and restart with disk true",
-  () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const first = yield* openServer();
-      yield* first.settings.start;
-      yield* first.settings.updateSettings({
-        hub: { enabled: true, connectDevicesHubProxy: true },
-      });
-      const old = yield* first.sessions.issue({
-        subject: "cloud-connect",
-        scopes: [AuthHubProxyScope],
-        connectAccessGeneration: (yield* first.access.current).generation,
-      });
-      yield* sql`CREATE TRIGGER fail_connect_bump BEFORE UPDATE ON hub_connect_access BEGIN SELECT RAISE(FAIL, 'injected write failure'); END`;
-      yield* first.settings
-        .updateSettings({ hub: { connectDevicesHubProxy: false } })
-        .pipe(Effect.result);
-      yield* Scope.close(first.scope, Exit.void);
-      const second = yield* openServer();
-      expect(yield* second.access.current).toMatchObject({ allowed: false, fenced: true });
-      expect(
-        yield* second.auth.authenticateHttpRequest(request(old.token)).pipe(Effect.result),
-      ).toMatchObject({ _tag: "Failure" });
-      const startup = yield* second.settings.start.pipe(Effect.forkScoped);
-      yield* sql`DROP TRIGGER fail_connect_bump`;
-      yield* TestClock.adjust("1 second");
-      yield* Fiber.join(startup);
-      expect(yield* second.access.current).toMatchObject({ allowed: true, fenced: false });
-      expect(
-        yield* second.auth.authenticateHttpRequest(request(old.token)).pipe(Effect.result),
-      ).toMatchObject({ _tag: "Failure" });
-      yield* Scope.close(second.scope, Exit.void);
-    }).pipe(Effect.scoped, Effect.provide(storage)),
+it.effect("a surviving fence rejects old credentials on coordinator rebuild", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const first = yield* openServer();
+    yield* first.settings.start;
+    yield* first.settings.updateSettings({
+      hub: { enabled: true, connectDevicesHubProxy: true },
+    });
+    const old = yield* first.sessions.issue({
+      subject: "cloud-connect",
+      scopes: [AuthHubProxyScope],
+      connectAccessGeneration: (yield* first.access.current).generation,
+    });
+    yield* sql`CREATE TRIGGER fail_connect_bump BEFORE UPDATE ON hub_connect_access BEGIN SELECT RAISE(FAIL, 'injected write failure'); END`;
+    yield* first.settings
+      .updateSettings({ hub: { connectDevicesHubProxy: false } })
+      .pipe(Effect.result);
+    yield* Scope.close(first.scope, Exit.void);
+    const second = yield* openServer();
+    expect(yield* second.access.current).toMatchObject({ allowed: false, fenced: true });
+    expect(
+      yield* second.auth.authenticateHttpRequest(request(old.token)).pipe(Effect.result),
+    ).toMatchObject({ _tag: "Failure" });
+    const startup = yield* second.settings.start.pipe(Effect.forkScoped);
+    yield* sql`DROP TRIGGER fail_connect_bump`;
+    yield* TestClock.adjust("1 second");
+    yield* Fiber.join(startup);
+    expect(yield* second.access.current).toMatchObject({ allowed: true, fenced: false });
+    expect(
+      yield* second.auth.authenticateHttpRequest(request(old.token)).pipe(Effect.result),
+    ).toMatchObject({ _tag: "Failure" });
+    yield* Scope.close(second.scope, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(storage)),
 );
 
 it.effect("a failed marker write still commits the independent SQLite withdrawal", () =>

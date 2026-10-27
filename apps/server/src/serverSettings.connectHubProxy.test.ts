@@ -45,10 +45,11 @@ it.effect(
       let watchers = 0;
       const controlled = {
         ...fs,
-        watch: (directory: string) =>
+        watch: (directory: string, options?: FileSystem.WatchOptions) =>
           Stream.unwrap(
             PubSub.subscribe(events).pipe(
               Effect.tap(() => {
+                options?.onReady?.();
                 watchers += 1;
                 return watchers >= 2 ? Deferred.succeed(registered, undefined) : Effect.void;
               }),

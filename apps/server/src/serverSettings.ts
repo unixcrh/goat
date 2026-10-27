@@ -1,3 +1,4 @@
+import * as ServerSettingsWatcher from "./serverSettingsWatcher.ts";
 import * as ConnectHubSettings from "./auth/ConnectHubSettings.ts";
 import { settingsLayers } from "./serverSettingsLayers.ts";
 import * as HubConnectAccess from "./auth/HubConnectAccess.ts";
@@ -36,8 +37,6 @@ import {
   withIdleCompaction,
 } from "@goat/contracts";
 import { deepMerge, type DeepPartial } from "@goat/shared/Struct";
-import { supervise } from "./backgroundSupervision.ts";
-import { fileWatchResync } from "./fileWatchResync.ts";
 import { writeFileStringAtomically } from "@goat/shared/atomicWrite";
 import { fromJsonStringPretty, fromLenientJson } from "@goat/shared/schemaJson";
 import {
@@ -47,7 +46,6 @@ import {
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
 } from "@goat/shared/serverSettings";
-import { resolveSymlinkTarget } from "@goat/shared/symlink";
 import { normalizeThemePreference } from "@goat/shared/themePalettes";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -1361,7 +1359,7 @@ const make = Effect.gen(function* () {
   const hasCommittedHubEpoch = (view: MemoryHubSettingsSnapshot) =>
     view.version !== 0 || view.settings.mode !== "disabled";
 
-  const publishExternalHub = (raw: string) =>
+  const publishExternalHub = (raw: string, publishConnectPolicy = true) =>
     Effect.gen(function* () {
       const decoded = decodeServerSettingsJsonExit(raw);
       const projection = decodeCommittedHubJson(raw);
@@ -1386,7 +1384,7 @@ const make = Effect.gen(function* () {
         );
         return false;
       }
-      yield* connectAccess.commit(decoded.value.hub, Effect.void);
+      if (publishConnectPolicy) yield* connectAccess.commit(decoded.value.hub, Effect.void);
       yield* ownerPublication.initialize(decoded.value);
       const {
         memoryHubProvenance: provenance,
@@ -1498,7 +1496,9 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const loadSettingsFromDisk = Effect.gen(function* () {
+  const loadSettingsFromDisk = Effect.fn("ServerSettings.loadFromDisk")(function* (
+    publishConnectPolicy = true,
+  ) {
     let settings: ServerSettings = DEFAULT_SERVER_SETTINGS;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
@@ -1508,7 +1508,7 @@ const make = Effect.gen(function* () {
     const settingsExists = yield* readConfigExists;
     if (settingsExists) {
       const raw = yield* readRawConfig;
-      settingsFileTrusted = yield* publishExternalHub(raw);
+      settingsFileTrusted = yield* publishExternalHub(raw, publishConnectPolicy);
       const decoded = decodeServerSettingsJsonExit(raw);
       const legacySettings = decodeLegacyProviderSettingsJsonExit(raw);
       if (legacySettings._tag === "Success") {
@@ -1679,7 +1679,7 @@ const make = Effect.gen(function* () {
     return { settings: migrated, parseFailure };
   });
 
-  const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
+  const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk(), {
     capacity: 1,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
   });
@@ -1997,71 +1997,6 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  const watchFileChanges = (filePath: string) => {
-    const directory = pathService.dirname(filePath);
-    const fileName = pathService.basename(filePath);
-    const resolvedFilePath = pathService.resolve(filePath);
-    return fileWatchResync(directory).pipe(
-      Stream.provideService(FileSystem.FileSystem, fs),
-      Stream.filter(
-        (event) =>
-          event === undefined ||
-          event.path === fileName ||
-          event.path === filePath ||
-          pathService.resolve(directory, event.path) === resolvedFilePath,
-      ),
-    );
-  };
-
-  const startWatcher = Effect.gen(function* () {
-    const settingsDir = pathService.dirname(settingsPath);
-
-    yield* fs.makeDirectory(settingsDir, { recursive: true }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ServerSettingsError({
-            settingsPath,
-            operation: "prepare-directory",
-            cause,
-          }),
-      ),
-    );
-
-    // Watch symlink targets' directories for rewrites; re-resolve link changes to follow repointing.
-    const watchLinkTarget = Effect.gen(function* () {
-      const linkTargetPath = yield* resolveSymlinkTarget(settingsPath).pipe(
-        Effect.provideService(FileSystem.FileSystem, fs),
-        Effect.provideService(Path.Path, pathService),
-      );
-      if (linkTargetPath === pathService.resolve(settingsPath)) {
-        return Option.none<string>();
-      }
-      yield* fs.makeDirectory(pathService.dirname(linkTargetPath), { recursive: true });
-      return Option.some(linkTargetPath);
-    });
-    yield* supervise("ServerSettings.watch", () =>
-      Effect.gen(function* () {
-        const initialLinkTarget = yield* watchLinkTarget;
-        const linkTargetEvents = Stream.make(initialLinkTarget).pipe(
-          Stream.concat(
-            watchFileChanges(settingsPath).pipe(Stream.mapEffect(() => watchLinkTarget)),
-          ),
-          Stream.changes,
-          Stream.switchMap(
-            Option.match({
-              onNone: () => Stream.empty,
-              onSome: (linkTargetPath) => watchFileChanges(linkTargetPath),
-            }),
-          ),
-        );
-        yield* Stream.merge(watchFileChanges(settingsPath), linkTargetEvents).pipe(
-          Stream.debounce(Duration.millis(100)),
-          Stream.runForEach(() => revalidateAndEmit),
-        );
-      }),
-    ).pipe(Effect.forkIn(watcherScope), Effect.asVoid);
-  });
-
   const start = Effect.gen(function* () {
     const shouldStart = yield* Ref.modify(startedRef, (started) => [!started, true]);
     if (!shouldStart) {
@@ -2069,9 +2004,24 @@ const make = Effect.gen(function* () {
     }
 
     const startup = Effect.gen(function* () {
-      const loaded = yield* writeSemaphore.withPermits(1)(reloadSettings);
-      yield* connectAccess.initialize(loaded.settings.hub);
-      yield* startWatcher;
+      yield* ServerSettingsWatcher.start(settingsPath, revalidateAndEmit.pipe(Effect.asVoid)).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, pathService),
+        Effect.provideService(Scope.Scope, watcherScope),
+      );
+      yield* connectAccess.startup(
+        writeSemaphore.withPermits(1)(
+          Effect.gen(function* () {
+            const loaded = yield* loadSettingsFromDisk(false);
+            yield* connectAccess.commit(
+              loaded.settings.hub,
+              Cache.set(settingsCache, cacheKey, loaded).pipe(
+                Effect.andThen(emitChange(loaded.settings)),
+              ),
+            );
+          }),
+        ),
+      );
     });
 
     const startupExit = yield* Effect.exit(startup);
@@ -2207,6 +2157,7 @@ const make = Effect.gen(function* () {
     };
 });
 
-export const layer = Layer.unwrap(make.pipe(Effect.map(settingsLayers))).pipe(
+export const layerWithConnectAccess = Layer.unwrap(make.pipe(Effect.map(settingsLayers)));
+export const layer = layerWithConnectAccess.pipe(
   Layer.provide(Layer.unwrap(Effect.sync(() => HubConnectAccess.layer))),
 );

@@ -22,10 +22,21 @@ export const make = Effect.gen(function* () {
         .commitPolicy(hub.enabled && hub.connectDevicesHubProxy, commit)
         .pipe(Effect.mapError((cause) => (isAccessError(cause) ? failure(cause) : cause)));
     }),
-    initialize: Effect.fn("ConnectHubSettings.initialize")((hub: HubSettings) =>
-      access
-        .initializePolicy(hub.enabled && hub.connectDevicesHubProxy)
-        .pipe(Effect.mapError(failure)),
-    ),
+    startup: Effect.fn("ConnectHubSettings.startup")(function* <A, R>(
+      attempt: Effect.Effect<A, ServerSettingsError, R>,
+    ): Effect.fn.Return<A, ServerSettingsError, R> {
+      const reconcile: Effect.Effect<A, ServerSettingsError, R> = Effect.suspend(() =>
+        access.awaitRecovery.pipe(
+          Effect.andThen(attempt),
+          Effect.catchTags({
+            ServerSettingsError: (cause) =>
+              access.current.pipe(
+                Effect.flatMap((state) => (state.fenced ? reconcile : Effect.fail(cause))),
+              ),
+          }),
+        ),
+      );
+      return yield* reconcile;
+    }),
   };
 });
