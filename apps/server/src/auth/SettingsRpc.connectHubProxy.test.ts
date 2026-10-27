@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
+  AuthHubProxyScope,
   AuthStandardClientScopes,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -14,6 +15,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as RpcTest from "effect/rpc/RpcTest";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Config from "../config.ts";
 import * as Environment from "../environment/ServerEnvironment.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
@@ -112,6 +114,102 @@ it.effect.each([false, true])(
       expect(yield* fs.readFileString(config.settingsPath)).toBe(before);
       expect((yield* settings.getSettings).providerInstances[instanceId]).toBeUndefined();
       expect(yield* access.current).toMatchObject({ generation, allowed: true });
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "queued mixed RPC denies a withdrawn Connect generation even when failed hygiene leaves its session active",
+  () =>
+    Effect.gen(function* () {
+      const settings = yield* Settings.ServerSettingsService;
+      const sessions = yield* Sessions.SessionStore;
+      const access = yield* Access.HubConnectAccess;
+      const fs = yield* FileSystem.FileSystem;
+      const config = yield* Config.ServerConfig;
+      const sql = yield* SqlClient.SqlClient;
+      const state = yield* Routes.CodexRouteState;
+      yield* settings.start;
+      const changes = yield* settings.subscribeProviderChanges!;
+      yield* changes.pipe(
+        Stream.runForEach(({ revision }) => state.applied(revision)),
+        Effect.forkScoped,
+      );
+      yield* settings.updateSettings({ hub: { enabled: true, connectDevicesHubProxy: true } });
+      const issued = yield* access.withPolicy((policy) =>
+        sessions.issue({
+          subject: "cloud-connect",
+          scopes: [...AuthStandardClientScopes, AuthHubProxyScope],
+          connectAccessGeneration: policy.generation,
+        }),
+      );
+      const caller = yield* sessions.verify(issued.token);
+      const update = yield* SettingsRpc.make(caller);
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            group.toLayerHandler(WS_METHODS.serverUpdateSettings, update),
+            RpcAuthorization.layer(caller.scopes),
+          ),
+        ),
+      );
+      const before = yield* fs.readFileString(config.settingsPath);
+      const generation = (yield* access.current).generation;
+      const held = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const queued = yield* Deferred.make<void>();
+      const holder = yield* settings
+        .withSettingsSnapshot(() =>
+          Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        )
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(held);
+      const originalProviderUpdate = settings.updateProviderInstance;
+      using _providerUpdate = vi
+        .spyOn(settings, "updateProviderInstance")
+        .mockImplementation((...args) =>
+          Deferred.succeed(queued, undefined).pipe(Effect.andThen(originalProviderUpdate(...args))),
+        );
+      const pending = yield* client[WS_METHODS.serverUpdateSettings]({
+        patch: { hub: { enabled: false, connectDevicesHubProxy: false } },
+        providerInstanceMutation: mutation,
+      }).pipe(Effect.result, Effect.forkScoped);
+      yield* Deferred.await(queued);
+      yield* sql`CREATE TRIGGER fail_connect_cleanup BEFORE UPDATE ON auth_sessions WHEN NEW.revoked_at IS NOT NULL BEGIN SELECT RAISE(FAIL, 'injected hygiene failure'); END`;
+      try {
+        yield* access.commitPolicy(false, Effect.void);
+        expect(yield* access.current).toEqual({
+          generation: generation + 1,
+          allowed: false,
+          fenced: false,
+        });
+        expect(
+          (yield* sessions.listActive()).find((session) => session.sessionId === caller.sessionId),
+        ).toMatchObject({
+          subject: "cloud-connect",
+          scopes: [...AuthStandardClientScopes, AuthHubProxyScope],
+        });
+        expect((yield* sessions.verify(issued.token)).connectAccessGeneration).toBe(generation);
+        expect(yield* fs.readFileString(config.settingsPath)).toBe(before);
+      } finally {
+        yield* Deferred.succeed(release, undefined);
+      }
+      yield* Fiber.join(holder);
+      expect(yield* Fiber.join(pending)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "ServerSettingsError" },
+      });
+      expect(yield* fs.readFileString(config.settingsPath)).toBe(before);
+      const after = yield* settings.getSettings;
+      expect(after.hub).toMatchObject({ enabled: true, connectDevicesHubProxy: true });
+      expect(after.providerInstances[instanceId]).toBeUndefined();
+      expect(
+        (yield* sessions.listActive()).some((session) => session.sessionId === caller.sessionId),
+      ).toBe(true);
+      expect(yield* access.current).toEqual({
+        generation: generation + 1,
+        allowed: false,
+        fenced: false,
+      });
     }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 

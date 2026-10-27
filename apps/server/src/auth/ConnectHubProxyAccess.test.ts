@@ -252,6 +252,7 @@ it.effect.each([
     const { settings, access, auth, grants, sessions } = yield* setup;
     const fs = yield* FileSystem.FileSystem;
     yield* settings.updateSettings({ hub: { enabled: true, connectDevicesHubProxy: true } });
+    const policy = yield* access.current;
     const bootstrap = yield* grants.issueOneTimeToken({
       subject: "cloud-connect",
       scopes: [...AuthStandardClientScopes, AuthHubProxyScope],
@@ -259,23 +260,35 @@ it.effect.each([
     });
     const held = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
+    const issuing = yield* Deferred.make<void>();
+    const consuming = yield* Deferred.make<void>();
+    const credentialCompleted = yield* Deferred.make<void>();
+    const withdrawalCompleted = yield* Deferred.make<void>();
     const pause = Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release)));
     const issueGrant = grants.issueOneTimeToken;
     const issueSession = sessions.issue;
+    const consume = grants.consume;
     const write = fs.writeFileString;
     using _grant = vi
       .spyOn(grants, "issueOneTimeToken")
       .mockImplementation((input) =>
-        (operation === "mint" && first === "credential" ? pause : Effect.void).pipe(
+        Deferred.succeed(issuing, undefined).pipe(
+          Effect.andThen(operation === "mint" && first === "credential" ? pause : Effect.void),
           Effect.andThen(issueGrant(input)),
         ),
       );
     using _session = vi
       .spyOn(sessions, "issue")
       .mockImplementation((input) =>
-        (operation === "exchange" && first === "credential" ? pause : Effect.void).pipe(
+        Deferred.succeed(issuing, undefined).pipe(
+          Effect.andThen(operation === "exchange" && first === "credential" ? pause : Effect.void),
           Effect.andThen(issueSession(input)),
         ),
+      );
+    using _consume = vi
+      .spyOn(grants, "consume")
+      .mockImplementation((...args) =>
+        Deferred.succeed(consuming, undefined).pipe(Effect.andThen(consume(...args))),
       );
     using _marker = vi
       .spyOn(fs, "writeFileString")
@@ -299,8 +312,10 @@ it.effect.each([
           metadata,
         ),
       };
-    });
-    const withdrawal = settings.updateSettings({ hub: { connectDevicesHubProxy: false } });
+    }).pipe(Effect.onExit(() => Deferred.succeed(credentialCompleted, undefined)));
+    const withdrawal = settings
+      .updateSettings({ hub: { connectDevicesHubProxy: false } })
+      .pipe(Effect.onExit(() => Deferred.succeed(withdrawalCompleted, undefined)));
     const attempted = yield* Deferred.make<void>();
     const tracer = Tracer.make({
       span: (options) => {
@@ -315,9 +330,18 @@ it.effect.each([
     if (first === "credential") {
       const pending = yield* credential.pipe(Effect.forkScoped);
       yield* Deferred.await(held);
-      const off = yield* withdrawal.pipe(Effect.withTracer(tracer), Effect.forkScoped);
+      const off = yield* withdrawal.pipe(
+        Effect.withTracer(tracer),
+        Effect.forkScoped({ startImmediately: true }),
+      );
       yield* Deferred.await(attempted);
-      yield* Deferred.succeed(release, undefined);
+      try {
+        expect(yield* access.current).toEqual(policy);
+        expect(yield* Deferred.isDone(withdrawalCompleted)).toBe(false);
+        expect(yield* Deferred.isDone(credentialCompleted)).toBe(false);
+      } finally {
+        yield* Deferred.succeed(release, undefined);
+      }
       const result = yield* Fiber.join(pending);
       yield* Fiber.join(off);
       if (result.kind === "mint") {
@@ -346,10 +370,20 @@ it.effect.each([
       const pending = yield* credential.pipe(
         Effect.withTracer(tracer),
         Effect.result,
-        Effect.forkScoped,
+        Effect.forkScoped({ startImmediately: true }),
       );
       yield* Deferred.await(attempted);
-      yield* Deferred.succeed(release, undefined);
+      try {
+        expect(yield* Deferred.isDone(consuming)).toBe(false);
+        expect(yield* Deferred.isDone(issuing)).toBe(false);
+        expect(yield* Deferred.isDone(credentialCompleted)).toBe(false);
+        expect(yield* Deferred.isDone(withdrawalCompleted)).toBe(false);
+        expect((yield* grants.listActive()).some((grant) => grant.id === bootstrap.id)).toBe(true);
+        expect(yield* sessions.listActive()).toEqual([]);
+        expect(yield* access.current).toEqual({ ...policy, allowed: false, fenced: true });
+      } finally {
+        yield* Deferred.succeed(release, undefined);
+      }
       yield* Fiber.join(off);
       const result = yield* Fiber.join(pending);
       if (operation === "exchange") expect(result).toMatchObject({ _tag: "Failure" });
