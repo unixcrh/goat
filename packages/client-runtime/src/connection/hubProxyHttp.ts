@@ -70,16 +70,19 @@ export const hubProxyRefusal = (body: unknown): ConnectionBlockedError => {
 
 export const requestHubProxyJson = Effect.fn("HubProxy.requestJson")(function* <A, E>(
   auth: HubProxyAuthorization,
-  requestUrl: string,
+  nodeId: string,
+  route: string,
   decode: (input: unknown) => Effect.Effect<A, E>,
   method: "GET" | "POST" = "GET",
 ) {
   return yield* Effect.gen(function* () {
-    const relativePath = requestUrl.slice(auth.httpBaseUrl.replace(/\/$/, "").length);
     let selected = auth.current === undefined ? auth : yield* auth.current();
     let rejected = false;
     for (;;) {
-      const actualUrl = environmentEndpointUrl(selected.httpBaseUrl, relativePath);
+      const actualUrl = environmentEndpointUrl(
+        hubProxyEndpointUrl(selected.httpBaseUrl, nodeId),
+        route,
+      );
       const result = yield* executeEnvironmentHttpRequest(
         actualUrl,
         10_000,

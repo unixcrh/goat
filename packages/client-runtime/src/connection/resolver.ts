@@ -1,7 +1,7 @@
 import { openHubProxySocket } from "./hubProxySocket.ts";
 import { ExecutionEnvironmentDescriptor as DescriptorSchema } from "@goat/contracts";
 import { HubProxyAuthSource } from "./hubProxyAuthSource.ts";
-import { hubProxyHttpBaseUrl, requestHubProxyJson } from "./hubProxyHttp.ts";
+import { requestHubProxyJson } from "./hubProxyHttp.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import type {
   AuthClientPresentationMetadata,
@@ -350,10 +350,10 @@ export const make = Effect.gen(function* () {
         detail: "Hub proxy authorization is unavailable on this client.",
       });
     const auth = yield* hubAuth.value.resolve(profile);
-    const httpBaseUrl = hubProxyHttpBaseUrl(auth.httpBaseUrl, profile.nodeId);
     const descriptor = yield* requestHubProxyJson(
       auth,
-      environmentEndpointUrl(httpBaseUrl, "/.well-known/goat/environment"),
+      profile.nodeId,
+      "/.well-known/goat/environment",
       decodeHubDescriptor,
     );
     if (descriptor.environmentId !== entry.target.environmentId)

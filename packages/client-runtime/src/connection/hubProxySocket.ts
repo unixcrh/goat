@@ -74,7 +74,8 @@ export const openHubProxySocket = Effect.fn("HubProxy.openSocket")(function* (
     const base = hubProxyHttpBaseUrl(auth.httpBaseUrl, nodeId);
     const ticket = yield* requestHubProxyJson(
       auth,
-      environmentEndpointUrl(base, "/api/auth/websocket-ticket"),
+      nodeId,
+      "/api/auth/websocket-ticket",
       decodeTicket,
       "POST",
     );

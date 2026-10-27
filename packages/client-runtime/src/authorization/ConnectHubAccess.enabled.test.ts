@@ -9,7 +9,7 @@ import { HubProxyConnectionProfile } from "../connection/catalog.ts";
 import { ConnectionProfileStore } from "../connection/profileStore.ts";
 import { ConnectionCredentialStore } from "../connection/credentialStore.ts";
 import * as HubAuth from "../connection/hubProxyAuthSource.ts";
-import { requestHubProxyJson, hubProxyHttpBaseUrl } from "../connection/hubProxyHttp.ts";
+import { requestHubProxyJson } from "../connection/hubProxyHttp.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import * as Remote from "./service.ts";
@@ -27,7 +27,7 @@ vi.mock("@goat/shared/goatConnect", async (original) => ({
 }));
 
 it.effect(
-  "transport retry retains standard access; same-account sign-out/sign-in remints and discovers a node with proxy 200",
+  "cached credential retry keeps standard access; same-account sign-in remints proxy headers",
   () =>
     Effect.gen(function* () {
       const denied = () => Response.json({ requiredScope: "hub:proxy" }, { status: 403 });
@@ -70,10 +70,8 @@ it.effect(
         });
         const read = Effect.gen(function* () {
           const auth = yield* source.resolve(profile);
-          return yield* requestHubProxyJson(
-            auth,
-            `${hubProxyHttpBaseUrl(auth.httpBaseUrl, "node")}snapshot`,
-            (value) => Effect.succeed(value),
+          return yield* requestHubProxyJson(auth, "node", "/snapshot", (value) =>
+            Effect.succeed(value),
           );
         });
         expect(yield* read.pipe(Effect.result)).toMatchObject({
