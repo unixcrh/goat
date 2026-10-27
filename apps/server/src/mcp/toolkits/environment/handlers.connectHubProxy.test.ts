@@ -32,7 +32,7 @@ const layer = Layer.mergeAll(Auth.layer, Settings.layer).pipe(
   Layer.provideMerge(NodeServices.layer),
 );
 
-it.effect.each(["ended turn", "read-only mode"] as const)(
+it.effect.each(["ended turn", "loss of full access"] as const)(
   "MCP settings commit rechecks an admitted caller after %s behind the settings permit",
   (loss) =>
     Effect.gen(function* () {
@@ -102,7 +102,7 @@ it.effect.each(["ended turn", "read-only mode"] as const)(
         yield* Ref.update(caller, (shell) =>
           loss === "ended turn"
             ? { ...shell, activeRunId: null }
-            : { ...shell, runtimeMode: "read-only" },
+            : { ...shell, runtimeMode: "approval-required" },
         );
         yield* Deferred.succeed(release, undefined);
         yield* Fiber.join(holder);

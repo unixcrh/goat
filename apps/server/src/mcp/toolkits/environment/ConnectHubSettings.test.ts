@@ -22,9 +22,9 @@ import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
 import * as Handlers from "./handlers.ts";
 import { EnvironmentToolkit } from "./tools.ts";
 
-it.effect.each(["ended", "read-only", "preserved"] as const)(
-  "MCP real settings lock checks commit authority and omission (%s)",
-  (change) =>
+it.effect(
+  "MCP unrelated preference commits preserve omitted hub consent and authorization generation",
+  () =>
     Effect.gen(function* () {
       const watch = yield* Runtime.watcher;
       const runtime = yield* Runtime.open({ fs: watch.fs });
@@ -80,27 +80,16 @@ it.effect.each(["ended", "read-only", "preserved"] as const)(
       yield* Effect.gen(function* () {
         const toolkit = yield* EnvironmentToolkit;
         const update = yield* toolkit
-          .handle(
-            "goat_environment_preferences_update",
-            change === "preserved"
-              ? { newWorktreesStartFromOrigin: true }
-              : { hub: { connectDevicesHubProxy: false } },
-          )
+          .handle("goat_environment_preferences_update", { newWorktreesStartFromOrigin: true })
           .pipe(Stream.unwrap, Stream.runCollect, Effect.forkScoped);
         yield* Deferred.await(queued);
-        if (change === "ended")
-          yield* Ref.update(caller, (shell) => ({ ...shell, activeRunId: null }));
-        if (change === "read-only")
-          yield* Ref.update(caller, (shell) => ({ ...shell, runtimeMode: "read-only" }));
         yield* Deferred.succeed(release, undefined);
         yield* Fiber.join(holder);
         const result = (yield* Fiber.join(update)).at(-1)?.result;
-        if (change === "preserved")
-          expect(result).toMatchObject({
-            hub: { enabled: true, connectDevicesHubProxy: true },
-            newWorktreesStartFromOrigin: true,
-          });
-        else expect(result).toHaveProperty("code");
+        expect(result).toMatchObject({
+          hub: { enabled: true, connectDevicesHubProxy: true },
+          newWorktreesStartFromOrigin: true,
+        });
         expect((yield* runtime.settings.getSettings).hub).toMatchObject({
           enabled: true,
           connectDevicesHubProxy: true,
