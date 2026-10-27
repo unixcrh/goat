@@ -1,4 +1,5 @@
 import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@goat/shared/paletteSearch";
+import { isGoatConnectEnabled } from "@goat/shared/goatConnect";
 
 import type { SettingsPageTarget } from "./components/settings-page-targets";
 import type { GoatSettingsPageTarget } from "./components/goat-settings-page-targets";
@@ -67,19 +68,7 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsEnvironmentAgentBehavior: ["response streaming", "preview browser", "browser access"],
   SettingsEnvironmentMaintenance: ["updates", "provider updates", "restart", "manage environments"],
-  SettingsHubNodes: [
-    "hub",
-    "devices",
-    "nodes",
-    "machines",
-    "child",
-    "ready",
-    "continue setup",
-    "connect",
-    "access",
-    "grant",
-    "revoke",
-  ],
+  SettingsHubNodes: ["hub", "devices", "nodes", "machines", "child", "ready", "continue setup"],
   SettingsGoatBot: ["bot", "slack", "channels", "home"],
   SettingsDecisionInbox: ["decisions", "questions", "approvals"],
   SettingsAbout: [
@@ -126,7 +115,14 @@ export function filterSettingsSections<
         rankSearchItems(rows, ({ row, section }, options) =>
           scoreSearchTerms(
             normalizedQuery,
-            [row.label, ...(section ? [section] : []), ...(termsById.get(row.id) ?? [])],
+            [
+              row.label,
+              ...(section ? [section] : []),
+              ...(termsById.get(row.id) ?? []),
+              ...(row.id === "SettingsHubNodes" && isGoatConnectEnabled()
+                ? ["connect", "access", "grant", "revoke"]
+                : []),
+            ],
             options,
           ),
         ).map(({ item }) => item.row),
