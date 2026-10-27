@@ -1,3 +1,4 @@
+import * as RpcSocketRoute from "../auth/RpcSocketRoute.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- scoped ephemeral HTTP test servers.
 import * as NodeHttp from "node:http";
 
@@ -409,7 +410,29 @@ export const startHub = Effect.fnUntraced(function* (options?: {
   yield* nodes.subscribed;
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
   const sessionStore = yield* SessionStore.SessionStore;
-  const baseUrl = yield* serve(HubProxyHttp.layer).pipe(
+  const hubStreamEnded = yield* Queue.unbounded<void>();
+  const rpc = RpcSocketRoute.layer(() =>
+    Effect.gen(function* () {
+      const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
+      yield* RpcServer.make(group).pipe(
+        Effect.provideService(RpcServer.Protocol, protocol),
+        Effect.provide(
+          group.toLayer({
+            "orchestration.subscribeThread": () =>
+              Stream.concat(Stream.make("hub-stream-value"), Stream.never).pipe(
+                Stream.ensuring(Queue.offer(hubStreamEnded, undefined)),
+              ),
+            "orchestration.dispatchCommand": () => Effect.succeed("hub-write"),
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      return yield* httpEffect;
+    }),
+  );
+  const baseUrl = yield* serve(
+    Layer.merge(HubProxyHttp.layer, rpc).pipe(Layer.provide(RpcSerialization.layerJson)),
+  ).pipe(
     Effect.provideService(HubProxyNodes, nodes.service),
     Effect.provideService(HubProxySessions.HubProxySessions, sessions),
     Effect.provide(FetchHttpClient.layer),
@@ -423,6 +446,7 @@ export const startHub = Effect.fnUntraced(function* (options?: {
     auth,
     baseUrl,
     sessionStore,
+    hubStreamEnded,
     secretReads: () => secretReads,
   };
 });

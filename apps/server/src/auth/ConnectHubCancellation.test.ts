@@ -13,7 +13,7 @@ import * as Runtime from "./ConnectHubRuntime.testkit.ts";
 import { admits } from "./HubConnectAccess.ts";
 
 it.effect.each([true, false])(
-  "cancellation after durable consent=$value commit still publishes settings and policy",
+  "cancellation after durable consent=%s commit still publishes settings and policy",
   (allowed) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

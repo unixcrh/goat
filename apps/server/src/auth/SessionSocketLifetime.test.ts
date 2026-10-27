@@ -26,7 +26,7 @@ const layer = Auth.layer.pipe(
 );
 
 it.effect.each([false, true])(
-  "hub /ws closes on failed withdrawal (server-to-client traffic: %s)",
+  "the hub socket lifetime helper closes on failed withdrawal (server-to-client traffic: %s)",
   (sendData) =>
     Effect.gen(function* () {
       const auth = yield* Auth.EnvironmentAuth;

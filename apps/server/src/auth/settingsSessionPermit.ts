@@ -1,6 +1,10 @@
 import * as Option from "effect/Option";
 import * as HubConnectAccess from "./HubConnectAccess.ts";
-import { ServerSettingsError, type ServerSettingsPatch } from "@goat/contracts";
+import {
+  ServerSettingsError,
+  type ProviderInstanceMutation,
+  type ServerSettingsPatch,
+} from "@goat/contracts";
 import * as Effect from "effect/Effect";
 import * as RpcAuthorization from "./RpcAuthorization.ts";
 import * as SessionStore from "./SessionStore.ts";
@@ -12,7 +16,10 @@ export const make = Effect.fn("SettingsSessionPermit.make")(function* (
 ) {
   const sessions = yield* SessionStore.SessionStore;
   const access = yield* Effect.serviceOption(HubConnectAccess.HubConnectAccess);
-  return Effect.fn("SettingsSessionPermit.authorize")(function* (patch: ServerSettingsPatch) {
+  return Effect.fn("SettingsSessionPermit.authorize")(function* (
+    patch: ServerSettingsPatch,
+    providerInstanceMutation?: ProviderInstanceMutation,
+  ) {
     if (Option.isNone(access))
       return yield* new ServerSettingsError({
         settingsPath: "hub",
@@ -29,6 +36,7 @@ export const make = Effect.fn("SettingsSessionPermit.make")(function* (
       );
     const required = RpcAuthorization.requiredScopesForRpcCall(WS_METHODS.serverUpdateSettings, {
       patch,
+      ...(providerInstanceMutation === undefined ? {} : { providerInstanceMutation }),
     });
     if (
       !HubConnectAccess.admits(session, yield* access.value.current) ||

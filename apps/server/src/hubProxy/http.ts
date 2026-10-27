@@ -452,7 +452,7 @@ const proxySocket = Effect.fn("HubProxyHttp.proxySocket")(function* (
     // The node session's own scopes: for a linked node that is also within its enrollment.
     scopes: upstream.scopes,
     stop: [
-      connectAccess.awaitDenial(session),
+      Effect.scoped(connectAccess.subscribeDenial(session).pipe(Effect.flatMap((stop) => stop))),
       sessionStore.awaitInvalidation(session.sessionId),
       sessions.revoked(nodeId, upstream.generation),
     ],
