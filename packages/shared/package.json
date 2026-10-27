@@ -27,6 +27,10 @@
       "types": "./src/computerUseActions.ts",
       "import": "./src/computerUseActions.ts"
     },
+    "./actionOutcomeSafety": {
+      "types": "./src/actionOutcomeSafety.ts",
+      "import": "./src/actionOutcomeSafety.ts"
+    },
     "./computerUseObservation": {
       "types": "./src/computerUseObservation.ts",
       "import": "./src/computerUseObservation.ts"

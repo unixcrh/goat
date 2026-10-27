@@ -11,6 +11,7 @@ import type {
   ScreenRunError,
   ScreenTargetRef,
 } from "@goat/contracts";
+import { classifyDriverToolOutcome } from "@goat/shared/actionOutcomeSafety";
 import type { ComputerUsePrimitiveChannel } from "../cua/ComputerUsePrimitiveChannel.ts";
 import type { ComputerUseLeases } from "../cua/ComputerUseLeases.ts";
 import type {
@@ -57,6 +58,28 @@ const driverError = (reply: ComputerUsePrimitiveReply): ScreenRunError | undefin
       ? { ...fail("unknown_outcome"), effectStarted: true }
       : fail("downstream_failure");
   return undefined;
+};
+
+/** A driver's answer to an input tool as a receipt category, read the way computer use reads it. */
+const driverResult = (value: unknown): ScreenHostDispatchResult => {
+  const effect = object(value)?.effect;
+  const category =
+    effect === "confirmed" || effect === "partial" || effect === "refused"
+      ? effect
+      : effect === "suspected_noop" || effect === "no_drop" || effect === "not_applied"
+        ? "suspected_noop"
+        : "unverifiable";
+  const { unappliedInput } = classifyDriverToolOutcome({
+    readOnly: false,
+    isError: false,
+    structured: value,
+  });
+  return {
+    value,
+    category,
+    evidence: effect === "confirmed" ? ["driver:effect=confirmed"] : [],
+    ...(unappliedInput === undefined ? {} : { unappliedInput }),
+  };
 };
 
 interface BoundWindow {
@@ -347,21 +370,7 @@ export const createDesktopTargetHost = (deps: {
         );
         if (!current) return yield* Effect.fail(fail("unavailable"));
         const reply = yield* request("launch_app", { bundle_id: bundleId }, call, context);
-        const value = driverValue(reply);
-        const effect = object(value)?.effect;
-        const category =
-          effect === "confirmed" ||
-          effect === "partial" ||
-          effect === "unverifiable" ||
-          effect === "suspected_noop" ||
-          effect === "refused"
-            ? effect
-            : "unverifiable";
-        return {
-          value,
-          category,
-          evidence: effect === "confirmed" ? ["driver:effect=confirmed"] : [],
-        };
+        return driverResult(driverValue(reply));
       }
       const bound = resolve(call, context);
       if (!bound) return yield* Effect.fail(fail("stale_reference"));
@@ -435,18 +444,7 @@ export const createDesktopTargetHost = (deps: {
       }
       const tool = call.method === "right_click" ? "right_click" : call.method;
       const reply = yield* request(tool, forwarded, call, context, bound.connectionGeneration);
-      const value = driverValue(reply);
-      const effect = object(value)?.effect;
-      const category =
-        effect === "confirmed" ||
-        effect === "partial" ||
-        effect === "unverifiable" ||
-        effect === "suspected_noop" ||
-        effect === "refused"
-          ? effect
-          : "unverifiable";
-      const evidence = effect === "confirmed" ? ["driver:effect=confirmed"] : [];
-      return { value, category, evidence };
+      return driverResult(driverValue(reply));
     },
   );
   return {

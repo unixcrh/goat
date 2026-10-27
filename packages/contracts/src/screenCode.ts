@@ -3,6 +3,8 @@ import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaParser from "effect/SchemaParser";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
+import { ActionOutcomeFields } from "./actionOutcome.ts";
+
 const id = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(200));
 const text = (max: number) => Schema.String.check(Schema.isMaxLength(max));
 const natural = Schema.Int.check(
@@ -225,6 +227,7 @@ export const ScreenEffectReceipt = Schema.Struct({
   ]),
   dispatched: Schema.Boolean,
   evidence: Schema.Array(text(200)).check(Schema.isMaxLength(16)),
+  ...ActionOutcomeFields,
 });
 export type ScreenEffectReceipt = typeof ScreenEffectReceipt.Type;
 
@@ -259,11 +262,14 @@ export const ScreenRunError = Schema.Struct({
     "private",
     "cleanup_failed",
     "context_reset",
+    // An earlier write in the same cell failed, so this one was never dispatched.
+    "not_run",
   ]),
   reason: Schema.optionalKey(Schema.Literal("desktop_not_ready")),
   callId: Schema.optionalKey(natural),
   targetId: Schema.optionalKey(id),
   effectStarted: Schema.Boolean,
+  ...ActionOutcomeFields,
   lastObservationId: Schema.optionalKey(id),
   limit: Schema.optionalKey(Schema.Struct({ name: text(80), maximum: natural })),
   receipts: Schema.optionalKey(Schema.Array(ScreenEffectReceipt).check(Schema.isMaxLength(16))),

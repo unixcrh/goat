@@ -17,6 +17,7 @@ import {
   READ_CUT_OFF,
 } from "./ComputerUseLeaseMessages.ts";
 
+import { refusalOutcomeFields } from "./ComputerUseDriverOutcome.ts";
 import type { Stopping } from "./leaseUpdateFences.ts";
 
 export type JsonRpcId = string | number;
@@ -44,7 +45,11 @@ export const refusal = (
   app?: string,
   holderThreadId?: import("@goat/contracts").ThreadId,
 ) => {
-  const refused = { refused: computerUseRefusalReason(detail), detail };
+  const refused = {
+    refused: computerUseRefusalReason(detail),
+    detail,
+    ...refusalOutcomeFields(detail),
+  };
   return JSON.stringify(
     method === "tools/call"
       ? {
@@ -103,8 +108,14 @@ export const cutOff = (id: JsonRpcId, tool: string | undefined, cause: Interrupt
     result: {
       content: [{ type: "text", text }],
       structuredContent: read
-        ? { code: "interrupted", detail }
-        : { effect: "unverifiable", code: "interrupted", detail },
+        ? { code: "interrupted", detail, ...refusalOutcomeFields(detail) }
+        : {
+            effect: "unverifiable",
+            code: "interrupted",
+            detail,
+            possibleCommit: true,
+            retryClass: "never",
+          },
       isError: true,
     },
   });
@@ -144,6 +155,8 @@ export const offScreenAnswer = (
             effect: "unverifiable",
             code: "interrupted",
             detail: "wrong_display",
+            possibleCommit: true,
+            retryClass: "never",
           },
           isError: true,
         },

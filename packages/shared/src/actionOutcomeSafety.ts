@@ -1,19 +1,20 @@
 import type {
+  ActionRetryClass,
   ComputerUseActionResult,
   ComputerUseRefusalReason,
   PreviewAutomationControlReason,
   PreviewAutomationOperation,
+  UnappliedInputDiagnostic,
 } from "@goat/contracts";
 
+import { driverRefusalReason, PRE_DISPATCH_CODES } from "./computerUseActions.ts";
+
 /**
- * How an agent or runner may retry an action that did not complete with a confirmed result.
- * - "never": inspect target state first; never replay automatically because a mutation may have landed
- *   or a policy/session gate blocked execution.
- * - "fix_input": adjust the selector, field value, or delivery parameters before trying again.
- * - "same_key": safe to repeat the identical request after a transient transport/busy condition.
- * - "new_key": take a fresh snapshot/observation and issue a new request against the updated state.
+ * One classifier for preview, computer use and screen code results (#110): whether input may
+ * have reached the target (possibleCommit) and how a caller may retry. Uncertain writes fail
+ * closed so callers observe instead of replaying a side effect.
  */
-export type ActionRetryClass = "never" | "fix_input" | "same_key" | "new_key";
+export type { ActionRetryClass, UnappliedInputDiagnostic };
 
 export type ActionWriteStatus =
   | "not_applicable"
@@ -36,14 +37,6 @@ export type ActionOutcomeCode =
   | "write_timed_out"
   | "write_partial"
   | "write_indeterminate";
-
-export interface UnappliedInputDiagnostic {
-  readonly field: string;
-  readonly requested: string;
-  readonly applied?: string | undefined;
-  readonly step?: string | undefined;
-  readonly siteMessage?: string | undefined;
-}
 
 export interface ActionOutcomeInput {
   readonly effect: "read" | "write";
@@ -294,7 +287,7 @@ export function classifyActionOutcome(input: ActionOutcomeInput): ActionOutcomeS
   }
 }
 
-function classifyComputerUseRefusalReason(
+export function classifyComputerUseRefusalReason(
   reason: ComputerUseRefusalReason,
 ): "transient" | "reobserve" | "fix_input" | "terminal" {
   if (TRANSIENT_CU_REFUSALS.has(reason)) return "transient";
@@ -453,3 +446,115 @@ export function isSafeToAutoRetry(outcome: ActionOutcomeSafety): boolean {
     (outcome.writeStatus === "not_applicable" || outcome.writeStatus === "not_started")
   );
 }
+
+/** cua-driver codes for a call it cancelled, abandoned or timed out after it may have started. */
+export const POSSIBLE_COMMIT_DRIVER_CODES: ReadonlySet<string> = new Set([
+  "tool_call_cancelled",
+  "tool_call_abandoned",
+  "tool_call_timeout",
+]);
+
+/** JSON-RPC errors a server raises before it runs anything: parse, request, method, params. */
+const PRE_DISPATCH_RPC_ERRORS: ReadonlySet<number> = new Set([-32700, -32600, -32601, -32602]);
+
+const field = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
+
+const driverUnappliedInput = (structured: unknown): UnappliedInputDiagnostic | undefined => {
+  const raw = field(structured, "unappliedInput");
+  const name = field(raw, "field");
+  const requested = field(raw, "requested");
+  if (typeof name !== "string" || typeof requested !== "string") return undefined;
+  const applied = field(raw, "applied");
+  return { field: name, requested, ...(typeof applied === "string" ? { applied } : {}) };
+};
+
+/**
+ * Classifies a driver's answer to one MCP tool call. A refusal needs the driver's word that
+ * nothing was sent (an explicit refused effect, or an error code that only fires before input
+ * leaves); effect "unknown", a cancelled, abandoned or timed-out call, and any effect the
+ * classifier does not know may have landed.
+ */
+export function classifyDriverToolOutcome(input: {
+  readonly readOnly: boolean;
+  readonly isError: boolean;
+  readonly structured: unknown;
+}): ActionOutcomeSafety {
+  const effect: "read" | "write" = input.readOnly ? "read" : "write";
+  const structured = input.structured;
+  const code = field(field(structured, "refusal"), "code") ?? field(structured, "code");
+  const driverEffect =
+    field(structured, "status") === "refused" ? "refused" : field(structured, "effect");
+  const refusalCategory = classifyComputerUseRefusalReason(driverRefusalReason(code));
+  if (typeof code === "string" && POSSIBLE_COMMIT_DRIVER_CODES.has(code))
+    return classifyActionOutcome({
+      effect,
+      status: code === "tool_call_timeout" ? "timed_out" : "indeterminate",
+      dispatched: true,
+    });
+  if (
+    driverEffect === "refused" ||
+    (driverEffect === undefined &&
+      input.isError &&
+      typeof code === "string" &&
+      PRE_DISPATCH_CODES.has(code))
+  )
+    return classifyActionOutcome({ effect, status: "refused", dispatched: false, refusalCategory });
+  if (input.readOnly)
+    return classifyActionOutcome({
+      effect,
+      status: input.isError ? "indeterminate" : "completed",
+    });
+  switch (driverEffect) {
+    case "confirmed":
+      return classifyActionOutcome({ effect, status: "completed" });
+    case "partial":
+      return classifyActionOutcome({
+        effect,
+        status: "partial",
+        dispatched: true,
+        unappliedInput: driverUnappliedInput(structured),
+      });
+    case "suspected_noop":
+    case "no_drop":
+    case "not_applied":
+      return classifyActionOutcome({
+        effect,
+        status: "unapplied",
+        unappliedInput: driverUnappliedInput(structured),
+      });
+    default:
+      return classifyActionOutcome({ effect, status: "indeterminate", dispatched: true });
+  }
+}
+
+/** A JSON-RPC error in place of a tool result: only protocol rejections ran nothing. */
+export function classifyDriverRpcError(input: {
+  readonly readOnly: boolean;
+  readonly code: unknown;
+}): ActionOutcomeSafety {
+  const effect: "read" | "write" = input.readOnly ? "read" : "write";
+  return typeof input.code === "number" && PRE_DISPATCH_RPC_ERRORS.has(input.code)
+    ? classifyActionOutcome({
+        effect,
+        status: "refused",
+        dispatched: false,
+        refusalCategory: "fix_input",
+      })
+    : classifyActionOutcome({ effect, status: "indeterminate", dispatched: true });
+}
+
+/** The fields a result carries on the wire; writeStatus and code stay inside the server. */
+export const outcomeFields = (
+  outcome: ActionOutcomeSafety,
+): {
+  readonly possibleCommit: boolean;
+  readonly retryClass: ActionRetryClass;
+  readonly unappliedInput?: UnappliedInputDiagnostic;
+} => ({
+  possibleCommit: outcome.possibleCommit,
+  retryClass: outcome.retryClass,
+  ...(outcome.unappliedInput === undefined ? {} : { unappliedInput: outcome.unappliedInput }),
+});

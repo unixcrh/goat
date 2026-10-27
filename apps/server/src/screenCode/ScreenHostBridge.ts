@@ -16,9 +16,11 @@ import {
   type ScreenRunLimits,
   type ScreenTargetRef,
   type ScreenBindingHints,
+  type UnappliedInputDiagnostic,
 } from "@goat/contracts";
 import type { McpThreadInvocationScope } from "../mcp/McpInvocationContext.ts";
 import type { ScreenCursorPhases } from "../cua/ScreenCursorPhases.ts";
+import { screenErrorOutcome, screenReceiptOutcome } from "./ScreenOutcomeSafety.ts";
 const isScreenImageSchema = Schema.is(ScreenImageSchema);
 
 const decodeOptionScreenHostCall = Schema.decodeUnknownOption(ScreenHostCall);
@@ -40,6 +42,7 @@ export interface ScreenHostDispatchResult {
   readonly imageMetadata?: ScreenImageMetadata;
   readonly category: ScreenEffectReceipt["category"];
   readonly evidence?: readonly string[];
+  readonly unappliedInput?: UnappliedInputDiagnostic;
 }
 
 export interface ScreenHostDispatcher {
@@ -66,6 +69,8 @@ interface CellState {
   retainedBytes: number;
   // Counted apart from the journal so a full journal cannot hide an input whose effect may have started.
   effectsStarted: number;
+  /** The first call that failed; every call the cell dispatches after it does not run (#110). */
+  haltedBy?: number;
 }
 
 const failure = (code: ScreenRunError["code"], callId?: number): ScreenRunError => ({
@@ -80,8 +85,14 @@ const refused = (call: ScreenHostCall, error: ScreenRunError): ScreenHostReply =
   cellId: call.cellId,
   callId: call.callId,
   outcome: "error",
-  error,
+  error: { ...error, ...screenErrorOutcome(error, call.method) },
 });
+/** Results that did not do what was asked stop the rest of the cell, as errors do. */
+const FAILED_CATEGORIES: ReadonlySet<ScreenEffectReceipt["category"]> = new Set([
+  "partial",
+  "suspected_noop",
+  "refused",
+]);
 const imageSize = (image: ScreenImage) => Buffer.from(image.bytes, "base64").byteLength;
 const key = (runId: string, turnId: string, cellId: string) =>
   `${runId}\u0000${turnId}\u0000${cellId}`;
@@ -177,6 +188,7 @@ export class ScreenHostBridge {
       journalState: ScreenJournalEntry["receipt"]["journalState"],
       dispatched: boolean,
       evidence: readonly string[] = [],
+      code?: ScreenRunError["code"],
     ): number | undefined => {
       if (state.journal.length >= context.limits.journalEntries) {
         if (!state.truncated.includes("journal")) state.truncated.push("journal");
@@ -194,13 +206,19 @@ export class ScreenHostBridge {
           category,
           dispatched,
           evidence: evidence.slice(0, 16).map((line) => line.slice(0, 200)),
+          ...screenReceiptOutcome({ method: call.method, category, dispatched }, { code }),
         },
       });
       return index;
     };
+    // The first failure stops the cell's later calls; calls already dispatched keep their outcome.
+    const halt = () => {
+      if (state.haltedBy === undefined) state.haltedBy = call.callId;
+    };
     const deny = (error: ScreenRunError) => {
       const receipts = state.journal.slice(-15).map((entry) => entry.receipt);
-      record("refused", "settled", false);
+      record("refused", "settled", false, [], error.code);
+      halt();
       return refused(call, { ...error, receipts });
     };
     if (
@@ -285,25 +303,42 @@ export class ScreenHostBridge {
       journalState: ScreenJournalEntry["receipt"]["journalState"] = "settled",
       dispatched?: boolean,
       evidence: readonly string[] = [],
+      outcome?: {
+        readonly code?: ScreenRunError["code"];
+        readonly unappliedInput?: UnappliedInputDiagnostic | undefined;
+      },
     ) => {
       if (admittedIndex === undefined) return;
       const entry = state.journal[admittedIndex];
       if (!entry) return;
+      const sent = dispatched ?? entry.receipt.dispatched;
+      const { possibleCommit: _p, retryClass: _r, unappliedInput: _u, ...previous } = entry.receipt;
+      const fields = screenReceiptOutcome(
+        { method: call.method, category, dispatched: sent },
+        outcome,
+      );
       state.journal[admittedIndex] = {
         ...entry,
         receipt: {
-          ...entry.receipt,
+          ...previous,
           category,
           journalState,
-          dispatched: dispatched ?? entry.receipt.dispatched,
+          dispatched: sent,
           evidence: evidence.slice(0, 16).map((line) => line.slice(0, 200)),
+          ...fields,
         },
       };
     };
     const bridge = this;
+    const notRun = (haltedBy: number) =>
+      Effect.fail({
+        ...failure("not_run", call.callId),
+        nextStep: `Call ${haltedBy} in this cell failed, so this call did not run. Observe in a new cell before acting again.`,
+      });
     const dispatch = Effect.gen(function* () {
       if (state.closed || state.cutoff.signal.aborted)
         return yield* Effect.fail(failure("stopped", call.callId));
+      if (state.haltedBy !== undefined) return yield* notRun(state.haltedBy);
       if (call.targetRef?.kind === "tab") {
         if (!context.invocation.reauthorize) {
           bridge.cutCellNow(context.runId, context.turnId, context.cellId, "permission_denied");
@@ -317,6 +352,7 @@ export class ScreenHostBridge {
       }
       if (state.closed || state.cutoff.signal.aborted)
         return yield* Effect.fail(failure("stopped", call.callId));
+      if (state.haltedBy !== undefined) return yield* notRun(state.haltedBy);
       if (!bridge.dispatcher) return yield* Effect.fail(failure("unavailable", call.callId));
       callDispatched = true;
       state.effectsStarted++;
@@ -362,7 +398,12 @@ export class ScreenHostBridge {
         result.failure.effectStarted ? "unknown_outcome" : "refused",
         result.failure.effectStarted ? "unknown" : "settled",
         result.failure.effectStarted,
+        result.failure.code === "not_run" && state.haltedBy !== undefined
+          ? [`not_run:after_call:${state.haltedBy}`]
+          : [],
+        { code: result.failure.code },
       );
+      halt();
       return refused(call, { ...result.failure, callId: call.callId });
     }
     let value = result.success.value;
@@ -379,6 +420,7 @@ export class ScreenHostBridge {
         !isScreenImageSchema(image)
       ) {
         settle("unverifiable");
+        halt();
         return refused(call, failure("downstream_failure", call.callId));
       }
       const size = imageSize(image);
@@ -419,6 +461,7 @@ export class ScreenHostBridge {
     if (json !== undefined && Buffer.byteLength(json) > context.limits.returnBytes) {
       state.truncated.push("return");
       settle("unverifiable");
+      halt();
       return refused(call, {
         ...failure("output_limit", call.callId),
         limit: { name: "returnBytes", maximum: context.limits.returnBytes },
@@ -429,7 +472,10 @@ export class ScreenHostBridge {
       result.success.category === "confirmed" && evidence.length === 0
         ? "unverifiable"
         : result.success.category;
-    settle(category, "settled", undefined, evidence);
+    settle(category, "settled", undefined, evidence, {
+      unappliedInput: result.success.unappliedInput,
+    });
+    if (FAILED_CATEGORIES.has(category)) halt();
     return {
       t: "reply" as const,
       runId: call.runId,
@@ -540,7 +586,12 @@ export class ScreenHostBridge {
       if (!entry || !unawaited.has(entry.receipt.callId)) continue;
       state.journal[index] = {
         ...entry,
-        receipt: { ...entry.receipt, category: "unknown_outcome", journalState: "unknown" },
+        receipt: {
+          ...entry.receipt,
+          category: "unknown_outcome",
+          journalState: "unknown",
+          ...screenReceiptOutcome({ ...entry.receipt, category: "unknown_outcome" }),
+        },
       };
     }
   });

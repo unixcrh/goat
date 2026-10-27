@@ -299,6 +299,12 @@ const REFUSAL_CODES: Readonly<Record<string, ComputerUseRefusalReason>> = {
   transport_lease_required: "helperUnavailable",
 };
 
+/** The protocol reason a driver refusal code names; unlisted codes are targetRefused. */
+export const driverRefusalReason = (code: unknown): ComputerUseRefusalReason =>
+  typeof code === "string" && Object.hasOwn(REFUSAL_CODES, code)
+    ? (REFUSAL_CODES[code] ?? "targetRefused")
+    : "targetRefused";
+
 export interface DriverToolResult {
   readonly isError: boolean;
   readonly text: string;
