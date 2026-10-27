@@ -1,3 +1,5 @@
+import { AuthStandardClientScopes } from "@goat/contracts";
+import * as Grants from "./auth/PairingGrantStore.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -74,6 +76,12 @@ it.effect(
           scopes: ["hub:proxy"],
           connectAccessGeneration: (yield* access.current).generation,
         });
+        const grants = yield* Grants.PairingGrantStore;
+        const mcpGrant = yield* grants.issueOneTimeToken({
+          subject: "cloud-connect",
+          scopes: [...AuthStandardClientScopes, "hub:proxy"],
+          connectAccessGeneration: (yield* access.current).generation,
+        });
         const grant = yield* auth.createCloudConnectPairingLink({
           proofKeyThumbprint: "device-key",
         });
@@ -103,6 +111,11 @@ it.effect(
           }),
         );
         yield* publish(true, false);
+        expect(
+          yield* auth
+            .consumeMcpApprovalCode(mcpGrant.credential, "full-access")
+            .pipe(Effect.result),
+        ).toMatchObject({ _tag: "Failure" });
         expect(yield* auth.authenticateHttpRequest(request).pipe(Effect.result)).toMatchObject({
           _tag: "Failure",
         });
