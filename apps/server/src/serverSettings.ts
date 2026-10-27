@@ -1868,8 +1868,9 @@ const make = Effect.gen(function* () {
       const updated = yield* update(current);
       if (Option.isSome(routeState)) yield* routeState.value.validate(current, updated);
       if (CodexRoute.instanceFingerprint(current) === CodexRoute.instanceFingerprint(updated))
-        return yield* materializeSettingsSecrets(current).pipe(
-          Effect.map(resolveTextGenerationProvider),
+        return yield* connectAccess.commit(
+          current.hub,
+          materializeSettingsSecrets(current).pipe(Effect.map(resolveTextGenerationProvider)),
         );
       const persisted = yield* persistSettingsSecrets(current, updated);
       const next = yield* normalizeServerSettings(persisted.settings);

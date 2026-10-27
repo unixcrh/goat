@@ -1,4 +1,8 @@
-import { AuthHubProxyScope, AuthStandardClientScopes } from "@goat/contracts";
+import {
+  AuthHubProxyScope,
+  AuthStandardClientScopes,
+  type AuthWebSocketTicketUse,
+} from "@goat/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -57,18 +61,23 @@ export const make = Effect.gen(function* () {
       : createPairingLinkInternal(input);
   const createCloudConnectPairingLink: EnvironmentAuth.EnvironmentAuth["Service"]["createCloudConnectPairingLink"] =
     (input) =>
-      connectAccess.withPolicy((state) =>
-        createPairingLinkInternal({
+      connectAccess.withPolicy((state) => {
+        const privileged = {
+          subject: "cloud-connect",
+          scopes: [AuthHubProxyScope],
+          connectAccessGeneration: state.generation,
+        };
+        const allowed = HubConnectAccess.admits(privileged, state);
+        return createPairingLinkInternal({
           ...input,
           subject: "cloud-connect",
           ttl: Duration.minutes(2),
-          scopes:
-            state.allowed && !state.fenced
-              ? [...AuthStandardClientScopes, AuthHubProxyScope]
-              : AuthStandardClientScopes,
-          ...(state.allowed && !state.fenced ? { connectAccessGeneration: state.generation } : {}),
-        }),
-      );
+          scopes: allowed
+            ? [...AuthStandardClientScopes, AuthHubProxyScope]
+            : AuthStandardClientScopes,
+          ...(allowed ? { connectAccessGeneration: state.generation } : {}),
+        });
+      });
 
   const admit = Effect.fn("EnvironmentAuth.admitConnectHubAccess")(function* <
     A extends Parameters<typeof HubConnectAccess.admits>[0],
@@ -98,3 +107,22 @@ export function authenticatedSession(
     ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
   };
 }
+
+export const admitSocketUse = Effect.fn("EnvironmentAuth.admitSocketUse")(function* (
+  session: EnvironmentAuth.AuthenticatedSession & { readonly audience?: AuthWebSocketTicketUse },
+  use: AuthWebSocketTicketUse,
+) {
+  if (
+    use === "rpc" &&
+    HubConnectAccess.isPrivilegedConnect(session) &&
+    session.method === "dpop-access-token" &&
+    session.proofKeyThumbprint === undefined
+  )
+    return yield* new EnvironmentAuth.ServerAuthInvalidCredentialError({
+      diagnostic: "Connect hub RPC sockets require a key-bound ticket.",
+    });
+  if (session.audience !== undefined && session.audience !== use)
+    return yield* new EnvironmentAuth.ServerAuthInvalidCredentialError({
+      diagnostic: `WebSocket ticket was issued for the ${session.audience} route.`,
+    });
+});

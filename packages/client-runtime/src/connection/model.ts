@@ -203,6 +203,12 @@ export type PreparedHttpAuthorization =
       readonly _tag: "Dpop";
       readonly accessToken: string;
       readonly expiresAtEpochMs: number;
+      readonly hubProxyOwner?: {
+        readonly environmentId: EnvironmentId;
+        readonly nodeId: string;
+        readonly httpBaseUrl: string;
+        readonly endpointMode: "managed" | "direct";
+      };
     };
 
 export interface PreparedConnection {

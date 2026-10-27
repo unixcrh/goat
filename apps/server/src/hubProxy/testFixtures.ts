@@ -363,7 +363,7 @@ export const startNode = Effect.fnUntraced(function* (
 });
 
 export const authLayer = EnvironmentAuth.layer.pipe(
-  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(ServerSecretStore.layer),
   Layer.provide(ServerEnvironment.layerIdentity),
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "goat-hub-proxy-test-" })),

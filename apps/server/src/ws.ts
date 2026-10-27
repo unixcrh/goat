@@ -1,3 +1,5 @@
+import * as SessionSocketLifetime from "./auth/SessionSocketLifetime.ts";
+import * as SettingsSessionPermit from "./auth/settingsSessionPermit.ts";
 import * as DecisionService from "./goatclaw/DecisionService.ts";
 import * as DecisionClient from "./goatclaw/DecisionClient.ts";
 import {
@@ -1424,6 +1426,7 @@ export const layerWsRpc = (
       const withPullRequestViewer = pullRequests.withRoutingCredential;
       const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
       const sessions = yield* SessionStore.SessionStore;
+      const settingsPermit = yield* SettingsSessionPermit.make(currentSession);
       // Service permits are rechecked after waits and inside SQL; this is a token-free Ref read.
       const memoryPermit = (
         required: ReadonlyArray<import("@goat/contracts").AuthEnvironmentScope>,
@@ -2890,7 +2893,7 @@ export const layerWsRpc = (
               : undefined;
             const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
             const settings = yield* providerInstanceMutation === undefined
-              ? serverSettings.updateSettings(nextPatch)
+              ? serverSettings.updateSettings(nextPatch, settingsPermit(nextPatch))
               : codexRoutes.mutateProviderInstance(
                   { mutation: providerInstanceMutation, patch: nextPatch },
                   { kind: "client", sessionId: currentSessionId },
@@ -3806,20 +3809,11 @@ export const layer = Layer.unwrap(
             ),
           ),
         );
-        return yield* Effect.acquireUseRelease(
-          sessions.markConnected(session.sessionId),
-          () =>
-            Effect.raceFirst(
-              rpcWebSocketHttpEffect,
-              sessions.awaitInvalidation(session.sessionId).pipe(
-                Effect.as(HttpServerResponse.empty()),
-                Effect.catchTags({
-                  SessionCredentialVerificationError: (error) =>
-                    failEnvironmentInternal("internal_error", error),
-                }),
-              ),
-            ),
-          () => sessions.markDisconnected(session.sessionId),
+        return yield* SessionSocketLifetime.run(session, rpcWebSocketHttpEffect).pipe(
+          Effect.catchTags({
+            SessionCredentialVerificationError: (error) =>
+              failEnvironmentInternal("internal_error", error),
+          }),
         );
       }).pipe(
         Effect.catchTags({

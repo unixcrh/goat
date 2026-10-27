@@ -332,3 +332,130 @@ it.effect("a failed marker write still commits the independent SQLite withdrawal
     yield* Scope.close(server.scope, Exit.void);
   }).pipe(Effect.scoped, Effect.provide(storage)),
 );
+
+it.effect("marker removal failure and double write failure keep live denial until recovery", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const sql = yield* SqlClient.SqlClient;
+    let markerFails = false;
+    let removalFails = false;
+    const failure = (file: string) =>
+      PlatformError.systemError({
+        _tag: "PermissionDenied",
+        module: "FileSystem",
+        method: "writeFileString",
+        pathOrDescriptor: file,
+      });
+    const faulty = {
+      ...fs,
+      writeFileString: (
+        file: string,
+        ...args: Parameters<typeof fs.writeFileString> extends [string, ...infer Rest]
+          ? Rest
+          : never
+      ) =>
+        markerFails && file.endsWith("connect-hub-access.fence.tmp")
+          ? Effect.fail(failure(file))
+          : fs.writeFileString(file, ...args),
+      remove: (file: string, options?: Parameters<typeof fs.remove>[1]) =>
+        removalFails && file.endsWith("connect-hub-access.fence")
+          ? Effect.fail(failure(file))
+          : fs.remove(file, options),
+    };
+    const server = yield* openServer(faulty);
+    yield* server.settings.start;
+    for (const doubleFailure of [false, true]) {
+      yield* server.settings.updateSettings({
+        hub: { enabled: true, connectDevicesHubProxy: true },
+      });
+      const token = yield* server.sessions.issue({
+        subject: "cloud-connect",
+        scopes: ["hub:proxy"],
+        connectAccessGeneration: (yield* server.access.current).generation,
+      });
+      const credential = yield* server.sessions.verify(token.token);
+      const stopped = yield* Deferred.make<void>();
+      yield* server.access
+        .awaitDenial(credential)
+        .pipe(
+          Effect.andThen(Deferred.succeed(stopped, undefined)),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+      markerFails = doubleFailure;
+      removalFails = !doubleFailure;
+      if (doubleFailure)
+        yield* sql`CREATE TRIGGER fail_connect_bump BEFORE UPDATE ON hub_connect_access BEGIN SELECT RAISE(FAIL, 'injected write failure'); END`;
+      expect(
+        yield* server.settings
+          .updateSettings({ hub: { connectDevicesHubProxy: false } })
+          .pipe(Effect.result),
+      ).toMatchObject({ _tag: "Failure" });
+      yield* Deferred.await(stopped);
+      expect(yield* server.access.current).toMatchObject({ allowed: false, fenced: true });
+      expect(
+        yield* server.auth.authenticateHttpRequest(request(token.token)).pipe(Effect.result),
+      ).toMatchObject({ _tag: "Failure" });
+      markerFails = false;
+      removalFails = false;
+      if (doubleFailure) yield* sql`DROP TRIGGER fail_connect_bump`;
+      yield* TestClock.adjust("1 second");
+      yield* SubscriptionRef.changes(server.access.state).pipe(
+        Stream.filter((value) => !value.fenced),
+        Stream.runHead,
+      );
+      yield* server.settings.updateSettings({ hub: { connectDevicesHubProxy: true } });
+      expect(
+        yield* server.auth.authenticateHttpRequest(request(token.token)).pipe(Effect.result),
+      ).toMatchObject({ _tag: "Failure" });
+    }
+    yield* Scope.close(server.scope, Exit.void);
+  }).pipe(Effect.scoped, Effect.provide(storage)),
+);
+
+it.effect(
+  "a stamped keyless Connect bootstrap carries its generation through browser exchange",
+  () =>
+    Effect.gen(function* () {
+      const { settings, auth, sessions, grants, access } = yield* setup;
+      yield* settings.updateSettings({ hub: { enabled: true, connectDevicesHubProxy: true } });
+      const generation = (yield* access.current).generation;
+      const grant = yield* grants.issueOneTimeToken({
+        subject: "cloud-connect",
+        scopes: ["hub:proxy"],
+        connectAccessGeneration: generation,
+      });
+      const browser = yield* auth.createBrowserSession(grant.credential, { deviceType: "mobile" });
+      expect((yield* sessions.verify(browser.sessionToken)).connectAccessGeneration).toBe(
+        generation,
+      );
+      yield* settings.updateSettings({ hub: { connectDevicesHubProxy: false } });
+      expect(
+        yield* auth.authenticateHttpRequest(request(browser.sessionToken)).pipe(Effect.result),
+      ).toMatchObject({ _tag: "Failure" });
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("Connect hub media tickets remain bearer capabilities but cannot open RPC sockets", () =>
+  Effect.gen(function* () {
+    const { settings, auth, sessions } = yield* setup;
+    yield* settings.updateSettings({ hub: { enabled: true, connectDevicesHubProxy: true } });
+    const grant = yield* auth.createCloudConnectPairingLink({ proofKeyThumbprint: "device-key" });
+    const token = yield* auth.exchangeBootstrapCredentialForAccessToken(
+      grant.credential,
+      undefined,
+      { deviceType: "mobile" },
+      { proofKeyThumbprint: "device-key" },
+    );
+    const verified = yield* sessions.verify(token.access_token);
+    const ticket = yield* auth.issueWebSocketTicket(verified);
+    const request = HttpServerRequest.fromWeb(
+      new Request(`http://hub.test/ws?wsTicket=${encodeURIComponent(ticket.ticket)}`),
+    );
+    expect(
+      yield* auth.authenticateWebSocketUpgrade(request, "rpc").pipe(Effect.result),
+    ).toMatchObject({ _tag: "Failure", failure: { _tag: "ServerAuthInvalidCredentialError" } });
+    expect((yield* auth.authenticateWebSocketUpgrade(request, "media")).sessionId).toBe(
+      verified.sessionId,
+    );
+  }).pipe(Effect.provide(layer)),
+);

@@ -2,7 +2,6 @@ import { GOAT_CONNECT_COMING_SOON, isGoatConnectEnabled } from "@goat/shared/goa
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no createPublicKey.
 import * as NodeCrypto from "node:crypto";
 import {
-  AuthStandardClientScopes,
   EnvironmentAuthenticatedPrincipal,
   type EnvironmentCloudLinkStateResult,
   type EnvironmentCloudPreferencesRequest,
@@ -1246,10 +1245,7 @@ const make = Effect.gen(function* () {
           }
 
           const keyPair = yield* getOrCreateEnvironmentKeyPairFromSecretStore(secrets);
-          const issued = yield* environmentAuth.createPairingLink({
-            scopes: AuthStandardClientScopes,
-            subject: "cloud-connect",
-            ttl: Duration.minutes(2),
+          const issued = yield* environmentAuth.createCloudConnectPairingLink({
             label: "GOAT Connect connect",
             proofKeyThumbprint: proof.clientProofKeyThumbprint,
           });

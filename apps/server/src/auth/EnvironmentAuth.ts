@@ -1083,44 +1083,49 @@ export const make = Effect.gen(function* () {
     );
 
   const issueSession: EnvironmentAuth["Service"]["issueSession"] = (input) =>
-    input?.subject === PairingGrantStore.DESKTOP_BOOTSTRAP_SUBJECT ||
-    HubConnectAccess.isPrivilegedConnect({
-      subject: input?.subject ?? "",
-      scopes: input?.scopes ?? [],
-    })
+    input?.subject === PairingGrantStore.DESKTOP_BOOTSTRAP_SUBJECT
       ? Effect.fail(new PairingGrantStore.ReservedAuthSubjectError())
-      : sessions
-          .issue({
-            subject: input?.subject ?? DEFAULT_SESSION_SUBJECT,
-            method: "bearer-access-token",
-            scopes: input?.scopes ?? AuthStandardClientScopes,
-            client: {
-              ...(input?.label ? { label: input.label } : {}),
-              deviceType: "bot",
-            },
-            ...(input?.ttl ? { ttl: input.ttl } : {}),
-            ...(input?.runtimeModeCeiling ? { runtimeModeCeiling: input.runtimeModeCeiling } : {}),
-            ...(input?.childSetupPurpose ? { childSetupPurpose: input.childSetupPurpose } : {}),
+      : HubConnectAccess.isPrivilegedConnect({
+            subject: input?.subject ?? "",
+            scopes: input?.scopes ?? [],
           })
-          .pipe(
-            Effect.map(
-              (issued) =>
-                ({
-                  sessionId: issued.sessionId,
-                  token: issued.token,
-                  method: "bearer-access-token",
-                  scopes: issued.scopes,
-                  subject: input?.subject ?? DEFAULT_SESSION_SUBJECT,
-                  client: issued.client,
-                  expiresAt: DateTime.toUtc(issued.expiresAt),
-                  ...(issued.childSetupPurpose
-                    ? { childSetupPurpose: issued.childSetupPurpose }
-                    : {}),
-                }) satisfies IssuedBearerSession,
-            ),
-            Effect.mapError((cause) => new ServerAuthSessionTokenIssueError({ cause })),
-            Effect.withSpan("EnvironmentAuth.issueSession"),
-          );
+        ? Effect.fail(
+            new ServerAuthSessionTokenIssueError({ cause: "Use coordinated Connect issuance" }),
+          )
+        : sessions
+            .issue({
+              subject: input?.subject ?? DEFAULT_SESSION_SUBJECT,
+              method: "bearer-access-token",
+              scopes: input?.scopes ?? AuthStandardClientScopes,
+              client: {
+                ...(input?.label ? { label: input.label } : {}),
+                deviceType: "bot",
+              },
+              ...(input?.ttl ? { ttl: input.ttl } : {}),
+              ...(input?.runtimeModeCeiling
+                ? { runtimeModeCeiling: input.runtimeModeCeiling }
+                : {}),
+              ...(input?.childSetupPurpose ? { childSetupPurpose: input.childSetupPurpose } : {}),
+            })
+            .pipe(
+              Effect.map(
+                (issued) =>
+                  ({
+                    sessionId: issued.sessionId,
+                    token: issued.token,
+                    method: "bearer-access-token",
+                    scopes: issued.scopes,
+                    subject: input?.subject ?? DEFAULT_SESSION_SUBJECT,
+                    client: issued.client,
+                    expiresAt: DateTime.toUtc(issued.expiresAt),
+                    ...(issued.childSetupPurpose
+                      ? { childSetupPurpose: issued.childSetupPurpose }
+                      : {}),
+                  }) satisfies IssuedBearerSession,
+              ),
+              Effect.mapError((cause) => new ServerAuthSessionTokenIssueError({ cause })),
+              Effect.withSpan("EnvironmentAuth.issueSession"),
+            );
 
   const listSessions: EnvironmentAuth["Service"]["listSessions"] = () =>
     sessions.listActive().pipe(
@@ -1263,11 +1268,7 @@ export const make = Effect.gen(function* () {
               Effect.flatMap(rejectMcpClientAudience),
               Effect.flatMap(admit),
             );
-          if (session.audience !== undefined && session.audience !== use) {
-            return yield* new ServerAuthInvalidCredentialError({
-              diagnostic: `WebSocket ticket was issued for the ${session.audience} route.`,
-            });
-          }
+          yield* ConnectHubCredentials.admitSocketUse(session, use);
           if (session.proofKeyThumbprint) {
             // WebSocket clients cannot set headers, so the proof travels in the query.
             // The proof hashes the ticket; consuming its jti prevents replay after first use.
