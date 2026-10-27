@@ -14,7 +14,6 @@ import * as Scope from "effect/Scope";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
 import * as PubSub from "effect/PubSub";
-import * as Stream from "effect/Stream";
 import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";

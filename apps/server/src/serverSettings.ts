@@ -1907,9 +1907,12 @@ const make = Effect.gen(function* () {
   const updateAndPersistSettings = <E, R>(
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, E | ServerSettingsError, R>,
     targetIds: ReadonlyArray<ProviderInstanceId> = [],
+    authorizeAtCommit?: Effect.Effect<void, ServerSettingsError>,
   ) => {
     const attempt = writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
+        // Reloading publishes Connect policy, so a denied caller must not reach it.
+        if (authorizeAtCommit) yield* authorizeAtCommit;
         const { settings: current, parseFailure } = yield* reloadSettings;
         if (Option.isSome(parseFailure))
           return yield* new ServerSettingsError({
@@ -2060,15 +2063,19 @@ const make = Effect.gen(function* () {
             Effect.flatMap(() => stampGoatclaw(current, applyServerSettingsPatch(current, patch))),
           ),
         Object.keys(patch.providerInstances ?? {}).map((id) => id as ProviderInstanceId),
+        authorizeAtCommit,
       ),
     updateSettingsWith: (patchFor, authorizeAtCommit) =>
-      updateAndPersistSettings((current) =>
-        Effect.gen(function* () {
-          if (authorizeAtCommit) yield* authorizeAtCommit;
-          const patch = yield* patchFor(current);
-          yield* rejectMemoryHubSettingsPatch(patch, settingsPath);
-          return yield* stampGoatclaw(current, applyServerSettingsPatch(current, patch));
-        }),
+      updateAndPersistSettings(
+        (current) =>
+          Effect.gen(function* () {
+            if (authorizeAtCommit) yield* authorizeAtCommit;
+            const patch = yield* patchFor(current);
+            yield* rejectMemoryHubSettingsPatch(patch, settingsPath);
+            return yield* stampGoatclaw(current, applyServerSettingsPatch(current, patch));
+          }),
+        [],
+        authorizeAtCommit,
       ),
     updateProviderInstance: (mutation, patch = {}, approval, authorizeAtCommit) =>
       updateAndPersistSettings(
@@ -2101,6 +2108,7 @@ const make = Effect.gen(function* () {
             return applyProviderInstanceMutation(patched, effectiveMutation);
           }),
         [mutation.instanceId],
+        authorizeAtCommit,
       ),
     applyMemoryHubTransition: (input, permit) =>
       writeSemaphore.withPermits(1)(applyHubLocked(input, permit)),

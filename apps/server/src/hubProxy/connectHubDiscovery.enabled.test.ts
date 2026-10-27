@@ -66,6 +66,7 @@ vi.mock("@goat/shared/goatConnect", async (original) => ({
   isGoatConnectEnabled: () => true,
 }));
 class TestAuthApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.auth) {}
+const decodeDescriptor = Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor);
 
 it.effect.each(["managed", "learned direct"] as const)(
   "enabled %s discovery remints after same-account sign-out/sign-in and registers a protected node with HTTP 200",
@@ -76,7 +77,7 @@ it.effect.each(["managed", "learned direct"] as const)(
       const settings = yield* Settings.ServerSettingsService;
       yield* settings.start;
       yield* settings.updateSettings({ hub: { enabled: true, connectDevicesHubProxy: false } });
-      const descriptor = Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor)({
+      const descriptor = decodeDescriptor({
         environmentId: hubId,
         label: "Hub",
         platform: { os: "linux", arch: "x64" },

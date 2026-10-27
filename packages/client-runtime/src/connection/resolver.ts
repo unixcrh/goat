@@ -2,7 +2,6 @@ import { openHubProxySocket } from "./hubProxySocket.ts";
 import { ExecutionEnvironmentDescriptor as DescriptorSchema } from "@goat/contracts";
 import { HubProxyAuthSource } from "./hubProxyAuthSource.ts";
 import { requestHubProxyJson } from "./hubProxyHttp.ts";
-import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import type {
   AuthClientPresentationMetadata,
   ExecutionEnvironmentDescriptor,

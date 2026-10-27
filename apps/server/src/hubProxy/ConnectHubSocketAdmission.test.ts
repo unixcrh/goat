@@ -5,10 +5,21 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Runtime from "../auth/ConnectHubRuntime.testkit.ts";
 import { isPrivilegedConnect } from "../auth/HubConnectAccess.ts";
 import { startHub, phoneScopes } from "./testFixtures.ts";
+
+const decodeChunk = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      _tag: Schema.Literal("Chunk"),
+      requestId: Schema.Number,
+      values: Schema.Array(Schema.String),
+    }),
+  ),
+);
 
 const open = Effect.fn("ConnectHubSockets.open")(function* (url: string) {
   const opened = Promise.withResolvers<void>();
@@ -18,8 +29,11 @@ const open = Effect.fn("ConnectHubSockets.open")(function* (url: string) {
     Effect.sync(() => {
       const socket = new NodeWS.WebSocket(url);
       socket.on("open", () => opened.resolve());
-      socket.on("close", () => closed.resolve());
-      socket.on("error", () => {});
+      socket.on("close", () => {
+        opened.reject(new Error("WebSocket closed before opening."));
+        closed.resolve();
+      });
+      socket.on("error", (cause) => opened.reject(cause));
       socket.on("message", (data) => Queue.offerUnsafe(frames, data.toString()));
       return socket;
     }),
@@ -39,7 +53,16 @@ const read = (client: Effect.Success<ReturnType<typeof open>>, id: number) =>
         headers: [],
       }),
     ),
-  ).pipe(Effect.andThen(Queue.take(client.frames)));
+  ).pipe(
+    Effect.andThen(Queue.take(client.frames)),
+    Effect.tap((frame) =>
+      Effect.sync(() => {
+        const chunk = decodeChunk(frame);
+        expect(chunk.requestId).toBe(id);
+        client.socket.send(JSON.stringify({ _tag: "Ack", requestId: chunk.requestId }));
+      }),
+    ),
+  );
 
 it.effect.each([
   { subscribed: false, doubleFault: false },

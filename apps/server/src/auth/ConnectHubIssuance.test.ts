@@ -34,9 +34,7 @@ it.effect.each([
           ).pipe(Effect.andThen(access.withPolicy(use))),
         commitPolicy: (allowed, commit) =>
           Effect.suspend(() =>
-            armed && first === "issuance" && !allowed
-              ? Deferred.succeed(attempted, undefined)
-              : Effect.void,
+            armed && first === "issuance" ? Deferred.succeed(attempted, undefined) : Effect.void,
           ).pipe(Effect.andThen(access.commitPolicy(allowed, commit))),
       }),
       fs: {

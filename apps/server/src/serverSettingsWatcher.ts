@@ -44,10 +44,10 @@ export const start = Effect.fn("ServerSettingsWatcher.start")(function* (
     Effect.map((target) =>
       target === path.resolve(settingsPath) ? Option.none<string>() : Option.some(target),
     ),
-    Effect.flatMap((target) =>
+    Effect.tap((target) =>
       Option.isSome(target)
-        ? fs.makeDirectory(path.dirname(target.value), { recursive: true }).pipe(Effect.as(target))
-        : Effect.succeed(target),
+        ? fs.makeDirectory(path.dirname(target.value), { recursive: true })
+        : Effect.void,
     ),
     Effect.orElseSucceed(() => Option.none<string>()),
   );
@@ -56,8 +56,11 @@ export const start = Effect.fn("ServerSettingsWatcher.start")(function* (
   const targetEvents = Stream.make(initial).pipe(
     Stream.concat(watch(settingsPath, linkReady).pipe(Stream.mapEffect(() => linkTarget))),
     Stream.changes,
-    Stream.switchMap(
-      Option.match({ onNone: () => Stream.empty, onSome: (target) => watch(target, targetReady) }),
+    Stream.switchMap((target) =>
+      Option.match(target, {
+        onNone: () => Stream.empty,
+        onSome: (file) => watch(file, targetReady),
+      }),
     ),
   );
   yield* Stream.merge(watch(settingsPath, fileReady), targetEvents).pipe(
