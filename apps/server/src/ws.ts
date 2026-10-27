@@ -1,5 +1,5 @@
-import * as RpcSocketRoute from "./auth/RpcSocketRoute.ts";
-import * as SettingsWrite from "./auth/SettingsWrite.ts";
+import * as HubRpcSocket from "./auth/HubRpcSocket.ts";
+import * as SettingsRpc from "./auth/SettingsRpc.ts";
 import * as DecisionService from "./goatclaw/DecisionService.ts";
 import * as DecisionClient from "./goatclaw/DecisionClient.ts";
 import {
@@ -1412,7 +1412,7 @@ export const layerWsRpc = (
       const withPullRequestViewer = pullRequests.withRoutingCredential;
       const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
       const sessions = yield* SessionStore.SessionStore;
-      const updateSettings = yield* SettingsWrite.make(currentSession);
+      const updateSettings = yield* SettingsRpc.make(currentSession);
       // Service permits are rechecked after waits and inside SQL; this is a token-free Ref read.
       const memoryPermit = (
         required: ReadonlyArray<import("@goat/contracts").AuthEnvironmentScope>,
@@ -3658,8 +3658,9 @@ export const layer = Layer.unwrap(
     const remoteLaunches = yield* RemoteLaunchCatalog.RemoteLaunchCatalog;
     const launchWatches = yield* LaunchWatchService.LaunchWatchService;
     const sql = yield* SqlClient.SqlClient;
-    return RpcSocketRoute.layer((session, request) =>
+    return HubRpcSocket.layer((session) =>
       Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
         const sessions = yield* SessionStore.SessionStore;
         const analytics = yield* AnalyticsService.AnalyticsService;
         const clientOrigin = readClientConnectionOrigin(request);

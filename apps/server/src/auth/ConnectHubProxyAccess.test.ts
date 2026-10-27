@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as PlatformError from "effect/PlatformError";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import { AuthHubProxyScope, AuthStandardClientScopes } from "@goat/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -14,6 +15,9 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Scope from "effect/Scope";
 import * as Exit from "effect/Exit";
 import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
+import * as PubSub from "effect/PubSub";
+import * as Option from "effect/Option";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as Environment from "../environment/ServerEnvironment.ts";
 import * as Config from "../config.ts";
@@ -210,7 +214,7 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
-it.effect("a mint queued behind enable receives the newly enabled grant", () =>
+it.effect("mint after an in-flight enable receives the newly committed scope", () =>
   Effect.gen(function* () {
     const { access, auth } = yield* setup;
     const entered = yield* Deferred.make<void>();
@@ -238,6 +242,184 @@ it.effect("a mint queued behind enable receives the newly enabled grant", () =>
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
+it.effect.each([
+  ["mint", "credential"],
+  ["mint", "withdrawal"],
+  ["exchange", "credential"],
+  ["exchange", "withdrawal"],
+] as const)("%s versus withdrawal, %s acquires authority first", ([operation, first]) =>
+  Effect.gen(function* () {
+    const { settings, access, auth, grants, sessions } = yield* setup;
+    const fs = yield* FileSystem.FileSystem;
+    yield* settings.updateSettings({ hub: { enabled: true, connectDevicesHubProxy: true } });
+    const bootstrap = yield* grants.issueOneTimeToken({
+      subject: "cloud-connect",
+      scopes: [...AuthStandardClientScopes, AuthHubProxyScope],
+      connectAccessGeneration: (yield* access.current).generation,
+    });
+    const held = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const pause = Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release)));
+    const issueGrant = grants.issueOneTimeToken;
+    const issueSession = sessions.issue;
+    const write = fs.writeFileString;
+    using _grant = vi
+      .spyOn(grants, "issueOneTimeToken")
+      .mockImplementation((input) =>
+        (operation === "mint" && first === "credential" ? pause : Effect.void).pipe(
+          Effect.andThen(issueGrant(input)),
+        ),
+      );
+    using _session = vi
+      .spyOn(sessions, "issue")
+      .mockImplementation((input) =>
+        (operation === "exchange" && first === "credential" ? pause : Effect.void).pipe(
+          Effect.andThen(issueSession(input)),
+        ),
+      );
+    using _marker = vi
+      .spyOn(fs, "writeFileString")
+      .mockImplementation((file, ...args) =>
+        (first === "withdrawal" && file.endsWith("connect-hub-access.fence.tmp")
+          ? pause
+          : Effect.void
+        ).pipe(Effect.andThen(write(file, ...args))),
+      );
+    const credential = Effect.gen(function* () {
+      if (operation === "mint")
+        return {
+          kind: "mint" as const,
+          grant: yield* auth.createCloudConnectPairingLink({ proofKeyThumbprint: "device-key" }),
+        };
+      return {
+        kind: "exchange" as const,
+        token: yield* auth.exchangeBootstrapCredentialForAccessToken(
+          bootstrap.credential,
+          undefined,
+          metadata,
+        ),
+      };
+    });
+    const withdrawal = settings.updateSettings({ hub: { connectDevicesHubProxy: false } });
+    const attempted = yield* Deferred.make<void>();
+    const tracer = Tracer.make({
+      span: (options) => {
+        if (
+          options.name === "HubConnectAccess.withPolicy" ||
+          options.name === "ConnectHubSettings.commit"
+        )
+          Deferred.doneUnsafe(attempted, Effect.void);
+        return new Tracer.NativeSpan(options);
+      },
+    });
+    if (first === "credential") {
+      const pending = yield* credential.pipe(Effect.forkScoped);
+      yield* Deferred.await(held);
+      const off = yield* withdrawal.pipe(Effect.withTracer(tracer), Effect.forkScoped);
+      yield* Deferred.await(attempted);
+      yield* Deferred.succeed(release, undefined);
+      const result = yield* Fiber.join(pending);
+      yield* Fiber.join(off);
+      if (result.kind === "mint") {
+        expect(result.grant.scopes).toContain(AuthHubProxyScope);
+        expect(
+          yield* auth
+            .exchangeBootstrapCredentialForAccessToken(
+              result.grant.credential,
+              undefined,
+              metadata,
+              { proofKeyThumbprint: "device-key" },
+            )
+            .pipe(Effect.result),
+        ).toMatchObject({ _tag: "Failure" });
+      } else {
+        expect(result.token.scope.split(" ")).toContain(AuthHubProxyScope);
+        expect(
+          yield* auth
+            .authenticateHttpRequest(request(result.token.access_token))
+            .pipe(Effect.result),
+        ).toMatchObject({ _tag: "Failure" });
+      }
+    } else {
+      const off = yield* withdrawal.pipe(Effect.forkScoped);
+      yield* Deferred.await(held);
+      const pending = yield* credential.pipe(
+        Effect.withTracer(tracer),
+        Effect.result,
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(attempted);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(off);
+      const result = yield* Fiber.join(pending);
+      if (operation === "exchange") expect(result).toMatchObject({ _tag: "Failure" });
+      else {
+        if (result._tag !== "Success" || result.success.kind !== "mint")
+          return yield* Effect.die("Expected standard Connect mint");
+        expect(result.success.grant.scopes).toEqual(AuthStandardClientScopes);
+        const token = yield* auth.exchangeBootstrapCredentialForAccessToken(
+          result.success.grant.credential,
+          undefined,
+          metadata,
+          { proofKeyThumbprint: "device-key" },
+        );
+        expect((yield* sessions.verify(token.access_token)).scopes).toEqual(
+          AuthStandardClientScopes,
+        );
+      }
+    }
+    expect((yield* access.current).allowed).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect(
+  "cancellation after settings rename cannot strand committed consent before policy publication",
+  () =>
+    Effect.gen(function* () {
+      const { settings, access, auth } = yield* setup;
+      const fs = yield* FileSystem.FileSystem;
+      const config = yield* Config.ServerConfig;
+      yield* settings.updateSettings({ hub: { enabled: true, connectDevicesHubProxy: true } });
+      const old = yield* issuePrivileged;
+      yield* settings.updateSettings({ hub: { connectDevicesHubProxy: false } });
+      const renamed = yield* Deferred.make<void>();
+      const publish = yield* Deferred.make<void>();
+      const rename = fs.rename;
+      using _rename = vi
+        .spyOn(fs, "rename")
+        .mockImplementation((from, to) =>
+          rename(from, to).pipe(
+            Effect.tap(() =>
+              to === config.settingsPath
+                ? Deferred.succeed(renamed, undefined).pipe(Effect.andThen(Deferred.await(publish)))
+                : Effect.void,
+            ),
+          ),
+        );
+      const update = yield* settings
+        .updateSettings({ hub: { connectDevicesHubProxy: true } })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(renamed);
+      expect(
+        JSON.parse(yield* fs.readFileString(config.settingsPath)).hub.connectDevicesHubProxy,
+      ).toBe(true);
+      expect((yield* access.current).allowed).toBe(false);
+      const cancellation = yield* Fiber.interrupt(update).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* Deferred.succeed(publish, undefined);
+      yield* Fiber.join(cancellation);
+      expect((yield* settings.getSettings).hub.connectDevicesHubProxy).toBe(true);
+      expect((yield* access.current).allowed).toBe(true);
+      expect(
+        yield* auth.authenticateHttpRequest(request(old.token)).pipe(Effect.result),
+      ).toMatchObject({ _tag: "Failure" });
+      expect(
+        (yield* auth.createCloudConnectPairingLink({ proofKeyThumbprint: "device-key" })).scopes,
+      ).toContain(AuthHubProxyScope);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
 it.effect("generic issuance cannot bypass coordinated Connect hub authorization", () =>
   Effect.gen(function* () {
     const { auth } = yield* setup;
@@ -251,6 +433,7 @@ it.effect("generic issuance cannot bypass coordinated Connect hub authorization"
 
 const openServer = Effect.fn("test.openConnectServer")(function* (fs?: FileSystem.FileSystem) {
   const scope = yield* Scope.make();
+  yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
   const context = yield* Layer.buildWithScope(Layer.fresh(services), scope).pipe((build) =>
     fs === undefined ? build : build.pipe(Effect.provideService(FileSystem.FileSystem, fs)),
   );
@@ -263,39 +446,116 @@ const openServer = Effect.fn("test.openConnectServer")(function* (fs?: FileSyste
   };
 });
 
-it.effect("a surviving fence rejects old credentials on coordinator rebuild", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const first = yield* openServer();
-    yield* first.settings.start;
-    yield* first.settings.updateSettings({
-      hub: { enabled: true, connectDevicesHubProxy: true },
-    });
-    const old = yield* first.sessions.issue({
-      subject: "cloud-connect",
-      scopes: [AuthHubProxyScope],
-      connectAccessGeneration: (yield* first.access.current).generation,
-    });
-    yield* sql`CREATE TRIGGER fail_connect_bump BEFORE UPDATE ON hub_connect_access BEGIN SELECT RAISE(FAIL, 'injected write failure'); END`;
-    yield* first.settings
-      .updateSettings({ hub: { connectDevicesHubProxy: false } })
-      .pipe(Effect.result);
-    yield* Scope.close(first.scope, Exit.void);
-    const second = yield* openServer();
-    expect(yield* second.access.current).toMatchObject({ allowed: false, fenced: true });
-    expect(
-      yield* second.auth.authenticateHttpRequest(request(old.token)).pipe(Effect.result),
-    ).toMatchObject({ _tag: "Failure" });
-    const startup = yield* second.settings.start.pipe(Effect.forkScoped);
-    yield* sql`DROP TRIGGER fail_connect_bump`;
-    yield* TestClock.adjust("1 second");
-    yield* Fiber.join(startup);
-    expect(yield* second.access.current).toMatchObject({ allowed: true, fenced: false });
-    expect(
-      yield* second.auth.authenticateHttpRequest(request(old.token)).pipe(Effect.result),
-    ).toMatchObject({ _tag: "Failure" });
-    yield* Scope.close(second.scope, Exit.void);
-  }).pipe(Effect.scoped, Effect.provide(storage)),
+it.effect(
+  "fenced startup waits for recovery, retains disk edits, installs its watcher, and cancels the old recovery worker",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const fs = yield* FileSystem.FileSystem;
+      const config = yield* Config.ServerConfig;
+      const stopped = yield* Deferred.make<void>();
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (...args) => {
+            end(...args);
+            if (span.name === "HubConnectAccess.recover") Deferred.doneUnsafe(stopped, Effect.void);
+          };
+          return span;
+        },
+      });
+      const first = yield* openServer().pipe(Effect.withTracer(tracer));
+      yield* first.settings.start;
+      yield* first.settings.updateSettings({
+        hub: { enabled: true, connectDevicesHubProxy: true },
+      });
+      const old = yield* first.sessions.issue({
+        subject: "cloud-connect",
+        scopes: [AuthHubProxyScope],
+        connectAccessGeneration: (yield* first.access.current).generation,
+      });
+      yield* sql`CREATE TRIGGER fail_connect_bump BEFORE UPDATE ON hub_connect_access BEGIN SELECT RAISE(FAIL, 'injected write failure'); END`;
+      yield* first.settings
+        .updateSettings({ hub: { connectDevicesHubProxy: false } })
+        .pipe(Effect.result);
+      yield* Scope.close(first.scope, Exit.void);
+      yield* Deferred.await(stopped);
+      const before = yield* sql`SELECT generation FROM hub_connect_access`;
+      yield* TestClock.adjust("1 minute");
+      expect(yield* sql`SELECT generation FROM hub_connect_access`).toEqual(before);
+      const events = yield* PubSub.unbounded<{
+        event: FileSystem.WatchEvent;
+        seen: Deferred.Deferred<void>;
+      }>();
+      const watching = yield* Deferred.make<void>();
+      const controlled = {
+        ...fs,
+        watch: (_directory: string, options?: FileSystem.WatchOptions) =>
+          Stream.unwrap(
+            PubSub.subscribe(events).pipe(
+              Effect.tap(() => Effect.sync(() => options?.onReady?.())),
+              Effect.tap(() => Deferred.succeed(watching, undefined)),
+              Effect.map((subscription) =>
+                Stream.fromSubscription(subscription).pipe(
+                  Stream.tap(({ seen }) => Deferred.succeed(seen, undefined)),
+                  Stream.map(({ event }) => event),
+                ),
+              ),
+            ),
+          ),
+      };
+      const second = yield* openServer(controlled);
+      expect(yield* second.access.current).toMatchObject({ allowed: false, fenced: true });
+      expect(
+        yield* second.auth.authenticateHttpRequest(request(old.token)).pipe(Effect.result),
+      ).toMatchObject({ _tag: "Failure" });
+      const waiting = yield* Deferred.make<void>();
+      const ready = yield* Deferred.make<void>();
+      const startupTracer = Tracer.make({
+        span: (options) => {
+          if (options.name === "HubConnectAccess.awaitRecovery")
+            Deferred.doneUnsafe(waiting, Effect.void);
+          return new Tracer.NativeSpan(options);
+        },
+      });
+      const startup = yield* second.settings.start.pipe(
+        Effect.tap(() => Deferred.succeed(ready, undefined)),
+        Effect.withTracer(startupTracer),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(waiting);
+      expect(yield* Deferred.isDone(ready)).toBe(false);
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({
+          hub: { enabled: true, connectDevicesHubProxy: true },
+          enableProviderUpdateChecks: false,
+        }),
+      );
+      yield* sql`DROP TRIGGER fail_connect_bump`;
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(startup);
+      expect(yield* second.access.current).toMatchObject({ allowed: true, fenced: false });
+      expect((yield* second.settings.getSettings).enableProviderUpdateChecks).toBe(false);
+      expect(
+        yield* second.auth.authenticateHttpRequest(request(old.token)).pipe(Effect.result),
+      ).toMatchObject({ _tag: "Failure" });
+      yield* Deferred.await(watching);
+      const changes = yield* second.settings.subscribeChanges;
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({ hub: { enabled: true, connectDevicesHubProxy: false } }),
+      );
+      const seen = yield* Deferred.make<void>();
+      yield* PubSub.publish(events, { event: { _tag: "Update", path: config.settingsPath }, seen });
+      yield* Deferred.await(seen);
+      yield* TestClock.adjust(100);
+      expect(Option.getOrThrow(yield* Stream.runHead(changes)).hub.connectDevicesHubProxy).toBe(
+        false,
+      );
+      yield* Scope.close(second.scope, Exit.void);
+    }).pipe(Effect.scoped, Effect.provide(storage)),
 );
 
 it.effect("a failed marker write still commits the independent SQLite withdrawal", () =>

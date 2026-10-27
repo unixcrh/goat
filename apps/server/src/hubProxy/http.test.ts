@@ -738,7 +738,7 @@ it.effect("S4: four Deferred-held uploads fill one node's slots and the fifth re
 );
 
 it.effect.each([false, true])(
-  "withdrawal closes an idle Connect proxy socket (failed write: %s) and rejects its old ticket",
+  "direct coordinator withdrawal closes an idle Connect proxy socket (failed write: %s) and rejects its old ticket",
   (failBump) =>
     Effect.gen(function* () {
       const hub = yield* startHub();

@@ -1,4 +1,4 @@
-import * as RpcSocketRoute from "../auth/RpcSocketRoute.ts";
+import * as HubRpcSocket from "../auth/HubRpcSocket.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- scoped ephemeral HTTP test servers.
 import * as NodeHttp from "node:http";
 
@@ -37,6 +37,7 @@ import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as Settings from "../serverSettings.ts";
 import { SshRemoteDispatch } from "../sshRemote/SshRemoteDispatch.ts";
 import { HubProxyNodes, type HubProxyNode } from "./HubProxyNodes.ts";
 import * as HubProxySessions from "./HubProxySessions.ts";
@@ -363,18 +364,19 @@ export const startNode = Effect.fnUntraced(function* (
   };
 });
 
-export const authLayer = EnvironmentAuth.layer.pipe(
+export const authLayer = Layer.mergeAll(EnvironmentAuth.layer, Settings.layer).pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
-  Layer.provide(ServerSecretStore.layer),
-  Layer.provide(ServerEnvironment.layerIdentity),
-  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "goat-hub-proxy-test-" })),
-  Layer.provide(NodeServices.layer),
+  Layer.provideMerge(ServerSecretStore.layer),
+  Layer.provideMerge(ServerEnvironment.layerIdentity),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "goat-hub-proxy-test-" })),
+  Layer.provideMerge(NodeServices.layer),
 );
 
-export const startHub = Effect.fnUntraced(function* (options?: {
+export const startHub = Effect.fnUntraced(function* <E = never, R = never>(options?: {
   readonly linked?: boolean;
   readonly holdUploads?: boolean;
   readonly shellBody?: Stream.Stream<Uint8Array>;
+  readonly extraRoutes?: Layer.Layer<never, E, R>;
 }) {
   const node = yield* startNode(options?.shellBody, options?.holdUploads);
   const nodes = yield* makeNodes(
@@ -411,7 +413,7 @@ export const startHub = Effect.fnUntraced(function* (options?: {
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
   const sessionStore = yield* SessionStore.SessionStore;
   const hubStreamEnded = yield* Queue.unbounded<void>();
-  const rpc = RpcSocketRoute.layer(() =>
+  const rpc = HubRpcSocket.layer(() =>
     Effect.gen(function* () {
       const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
       yield* RpcServer.make(group).pipe(
@@ -431,7 +433,9 @@ export const startHub = Effect.fnUntraced(function* (options?: {
     }),
   );
   const baseUrl = yield* serve(
-    Layer.merge(HubProxyHttp.layer, rpc).pipe(Layer.provide(RpcSerialization.layerJson)),
+    Layer.mergeAll(HubProxyHttp.layer, rpc, options?.extraRoutes ?? Layer.empty).pipe(
+      Layer.provide(RpcSerialization.layerJson),
+    ),
   ).pipe(
     Effect.provideService(HubProxyNodes, nodes.service),
     Effect.provideService(HubProxySessions.HubProxySessions, sessions),

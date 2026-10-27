@@ -151,6 +151,7 @@ const make = Effect.gen(function* () {
         ),
     ),
     Effect.forever,
+    Effect.withSpan("HubConnectAccess.recover"),
     Effect.forkScoped,
   );
   if ((yield* SubscriptionRef.get(state)).fenced) {
@@ -169,6 +170,7 @@ const make = Effect.gen(function* () {
       Stream.filter((value) => !value.fenced),
       Stream.runHead,
       Effect.asVoid,
+      Effect.withSpan("HubConnectAccess.awaitRecovery"),
     ),
     current: SubscriptionRef.get(state),
     state,
@@ -209,7 +211,15 @@ const make = Effect.gen(function* () {
       );
     }),
     awaitDenial: Effect.fn("HubConnectAccess.awaitDenial")((credential) =>
-      Effect.scoped(service.subscribeDenial(credential).pipe(Effect.flatMap((stop) => stop))),
+      Effect.scoped(
+        service
+          .subscribeDenial(credential)
+          .pipe(
+            Effect.flatMap((stop) =>
+              stop.pipe(Effect.withSpan("HubConnectAccess.watchCredential")),
+            ),
+          ),
+      ),
     ),
   };
   return HubConnectAccess.of(service);

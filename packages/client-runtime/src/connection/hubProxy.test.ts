@@ -31,7 +31,7 @@ import {
 } from "./routes.ts";
 import { environmentMcpUrl } from "./presentation.ts";
 import { reconcileHubProxyRoutes } from "./hubProxyDiscovery.ts";
-import { hubProxyNodeUnavailable, hubProxyRefusal } from "./hubProxyHttp.ts";
+import { hubProxyNodeUnavailable, hubProxyRefusal, requestHubProxyJson } from "./hubProxyHttp.ts";
 import { make as makeAuth } from "./hubProxyAuthSource.ts";
 import { ConnectionProfileStore } from "./profileStore.ts";
 import { ConnectionCredentialStore } from "./credentialStore.ts";
@@ -105,6 +105,72 @@ const withStores = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.provideService(ConnectionProfileStore, authStores.profile),
     Effect.provideService(ConnectionCredentialStore, authStores.credential),
   );
+
+it.effect.each([".well-known/goat/environment", "api/orchestration/shell"])(
+  "JSON %s signs the outgoing deployment prefix before and after rejected-token renewal",
+  (route) =>
+    Effect.gen(function* () {
+      const urls: string[] = [];
+      const proofs: Array<{ method: string; url: string; accessToken?: string }> = [];
+      const rejectedTokens: Array<string | undefined> = [];
+      const signer = ManagedRelayDpopSigner.of({
+        thumbprint: Effect.succeed("key"),
+        createProof: (input) =>
+          Effect.sync(() => {
+            proofs.push(input);
+            return "proof";
+          }),
+      });
+      const current = (rejected?: string) =>
+        Effect.sync(() => {
+          rejectedTokens.push(rejected);
+          return {
+            httpBaseUrl:
+              rejected === undefined ? "https://hub.test/base/" : "https://fresh.test/deployed/",
+            authorization: {
+              _tag: "Dpop" as const,
+              accessToken: rejected === undefined ? "old-token" : "new-token",
+              expiresAtEpochMs: 3600000,
+            },
+            signer,
+          };
+        });
+      const auth = {
+        httpBaseUrl: "https://hub.test/base/",
+        authorization: {
+          _tag: "Dpop" as const,
+          accessToken: "old-token",
+          expiresAtEpochMs: 3600000,
+        },
+        signer,
+        current,
+      };
+      const fetchFn: typeof fetch = async (url) => {
+        urls.push(String(url));
+        return urls.length === 1
+          ? Response.json({}, { status: 401 })
+          : Response.json({ value: "node" });
+      };
+      const result = yield* requestHubProxyJson(
+        auth,
+        `https://hub.test/base${hubProxyNodePath(NODE_ID)}/${route}`,
+        (value) => Effect.succeed(value),
+      ).pipe(Effect.provide(layerRemoteHttpClient(fetchFn)));
+      expect(result).toEqual({ value: "node" });
+      expect(urls).toEqual([
+        `https://hub.test/base${hubProxyNodePath(NODE_ID)}/${route}`,
+        `https://fresh.test/deployed${hubProxyNodePath(NODE_ID)}/${route}`,
+      ]);
+      expect(proofs).toEqual(
+        urls.map((url, index) => ({
+          method: "GET",
+          url,
+          accessToken: index === 0 ? "old-token" : "new-token",
+        })),
+      );
+      expect(rejectedTokens).toEqual([undefined, "old-token"]);
+    }),
+);
 
 describe("hub proxy routes", () => {
   it("encodes node ids, ranks after SSH and before relay, and never learns or advertises MCP", () => {

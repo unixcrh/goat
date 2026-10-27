@@ -31,7 +31,9 @@ export const make = Effect.gen(function* () {
           Effect.catchTags({
             ServerSettingsError: (cause) =>
               access.current.pipe(
-                Effect.flatMap((state) => (state.fenced ? reconcile : Effect.fail(cause))),
+                Effect.flatMap((state) =>
+                  isAccessError(cause.cause) && state.fenced ? reconcile : Effect.fail(cause),
+                ),
               ),
           }),
         ),

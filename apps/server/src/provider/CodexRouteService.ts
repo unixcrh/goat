@@ -410,6 +410,7 @@ const make = Effect.gen(function* () {
     mutateProviderInstance: (input, caller, approval, authorizeAtCommit) =>
       Effect.gen(function* () {
         const authorize = Effect.gen(function* () {
+          if (authorizeAtCommit) yield* authorizeAtCommit;
           const active = yield* sessions
             .listActive()
             .pipe(
