@@ -67,15 +67,14 @@ export interface VerifiedSession {
   readonly expiresAt?: DateTime.DateTime;
   readonly subject: string;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+  readonly connectAccessGeneration?: number;
   readonly proofKeyThumbprint?: string;
   readonly runtimeModeCeiling?: RuntimeMode;
   readonly childSetupPurpose?: ChildSetupPurpose;
 }
-
 export interface VerifiedWebSocketTicket extends VerifiedSession {
   readonly audience?: AuthWebSocketTicketUse;
 }
-
 export type SessionCredentialChange =
   | {
       readonly type: "clientUpserted";
@@ -389,6 +388,7 @@ export class SessionStore extends Context.Service<
       readonly method?: ServerAuthSessionMethod;
       readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly client?: AuthClientMetadata;
+      readonly connectAccessGeneration?: number;
       readonly proofKeyThumbprint?: string;
       readonly runtimeModeCeiling?: RuntimeMode;
       readonly childSetupPurpose?: ChildSetupPurpose;
@@ -832,6 +832,7 @@ export const make = Effect.gen(function* () {
       const sessionRecord = {
         sessionId,
         subject: claims.sub,
+        connectAccessGeneration: input?.connectAccessGeneration ?? null,
         scopes: claims.scopes,
         method: claims.method,
         client: {
@@ -1024,6 +1025,9 @@ export const make = Effect.gen(function* () {
       client: toClientMetadata(row.value.client),
       expiresAt: expiresAt.value,
       subject: claims.sub,
+      ...(row.value.connectAccessGeneration != null
+        ? { connectAccessGeneration: row.value.connectAccessGeneration }
+        : {}),
       scopes: claims.scopes,
       ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
       ...(claims.rtc ? { runtimeModeCeiling: claims.rtc } : {}),
@@ -1144,6 +1148,9 @@ export const make = Effect.gen(function* () {
       client: toClientMetadata(row.value.client),
       expiresAt: row.value.expiresAt,
       subject: row.value.subject,
+      ...(row.value.connectAccessGeneration != null
+        ? { connectAccessGeneration: row.value.connectAccessGeneration }
+        : {}),
       scopes: row.value.scopes,
       ...(claims.aud ? { audience: claims.aud } : {}),
       ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),

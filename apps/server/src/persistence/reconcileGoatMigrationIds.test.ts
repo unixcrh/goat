@@ -95,6 +95,7 @@ const laterGoatMigrations = [
   [109, "ScheduledTaskRuns"],
   [110, "ScheduledTaskNotificationPolicy"],
   [111, "NotificationCursorRepair"],
+  [113, "HubConnectAccess"],
 ] as const;
 const preMemoryGoatNames = [
   "ServerActivityIndexes",
@@ -394,6 +395,7 @@ const GOAT_SINCE_256 = [
   "ScheduledTaskRuns",
   "ScheduledTaskNotificationPolicy",
   "NotificationCursorRepair",
+  "HubConnectAccess",
 ].map(currentGoatRow);
 
 describe("upgrading a nightly 256 ledger past upstream 068", () => {

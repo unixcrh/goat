@@ -121,6 +121,8 @@ import Migration0110 from "./Migrations/110_ScheduledTaskNotificationPolicy.ts";
 import Migration0112 from "./Migrations/112_ConnectLinkTrust.ts";
 import Migration0111 from "./Migrations/111_NotificationCursorRepair.ts";
 
+import Migration0113 from "./Migrations/113_HubConnectAccess.ts";
+
 export const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
   [2, "OrchestrationCommandReceipts", Migration0002],
@@ -237,6 +239,7 @@ export const migrationEntries = [
   [110, "ScheduledTaskNotificationPolicy", Migration0110],
   [111, "NotificationCursorRepair", Migration0111],
   [112, "ConnectLinkTrust", Migration0112],
+  [113, "HubConnectAccess", Migration0113],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

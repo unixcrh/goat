@@ -19,6 +19,7 @@ it.effect(
         [109, "ScheduledTaskRuns"],
         [110, "ScheduledTaskNotificationPolicy"],
         [111, "NotificationCursorRepair"],
+        [113, "HubConnectAccess"],
       ]);
       assert.deepStrictEqual(yield* sql`SELECT DISTINCT last_firing_id FROM scheduled_tasks`, [
         { last_firing_id: null },

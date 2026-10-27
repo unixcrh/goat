@@ -108,6 +108,7 @@ it.effect(
         [109, "ScheduledTaskRuns"],
         [110, "ScheduledTaskNotificationPolicy"],
         [111, "NotificationCursorRepair"],
+        [113, "HubConnectAccess"],
       ]);
       assert.deepStrictEqual(
         yield* sql`SELECT resolution_id,revert_operation_id,json_extract(revert_result_json,'$.status') AS status FROM memory_resolutions ORDER BY resolution_id`,

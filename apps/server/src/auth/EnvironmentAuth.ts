@@ -1,3 +1,5 @@
+import * as ConnectHubCredentials from "./ConnectHubCredentials.ts";
+import * as HubConnectAccess from "./HubConnectAccess.ts";
 import {
   AuthAccessTokenType,
   AuthAccessWriteScope,
@@ -95,6 +97,7 @@ export interface McpClientSession {
 }
 
 export interface AuthenticatedSession {
+  readonly connectAccessGeneration?: number;
   readonly sessionId: AuthSessionId;
   readonly subject: string;
   readonly method: ServerAuthSessionMethod;
@@ -494,6 +497,10 @@ export class EnvironmentAuth extends Context.Service<
     readonly setCloudLinkTrust: (
       userId: string | null,
     ) => Effect.Effect<void, ServerAuthInternalError>;
+    readonly createCloudConnectPairingLink: (input: {
+      readonly proofKeyThumbprint: string;
+      readonly label?: string;
+    }) => Effect.Effect<IssuedPairingLink, ServerAuthInternalError>;
     readonly createPairingLink: (input?: {
       readonly ttl?: Duration.Duration;
       readonly label?: string;
@@ -726,6 +733,9 @@ function isBrowserOriginAllowed(
 /** @public */
 export const make = Effect.gen(function* () {
   const policy = yield* EnvironmentAuthPolicy.EnvironmentAuthPolicy;
+  const connectAccess = yield* HubConnectAccess.HubConnectAccess;
+  const { createPairingLink, createCloudConnectPairingLink, admit } =
+    yield* ConnectHubCredentials.make;
   const bootstrapCredentials = yield* PairingGrantStore.PairingGrantStore;
   const sessions = yield* SessionStore.SessionStore;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
@@ -752,14 +762,8 @@ export const make = Effect.gen(function* () {
       ),
       mapSessionVerificationErrors,
       Effect.flatMap(rejectMcpClientAudience),
-      Effect.map((session) => ({
-        sessionId: session.sessionId,
-        subject: session.subject,
-        method: session.method,
-        scopes: session.scopes,
-        ...(session.proofKeyThumbprint ? { proofKeyThumbprint: session.proofKeyThumbprint } : {}),
-        ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
-      })),
+      Effect.flatMap(admit),
+      Effect.map(ConnectHubCredentials.authenticatedSession),
     );
 
   const resolveRequestCredential = (request: HttpServerRequest.HttpServerRequest) => {
@@ -897,10 +901,14 @@ export const make = Effect.gen(function* () {
     const grant = yield* bootstrapCredentials
       .consume(credential)
       .pipe(Effect.mapError(toBootstrapExchangeError));
+    yield* admit(grant);
     const session = yield* sessions
       .issue({
         method: "browser-session-cookie",
         subject: grant.subject,
+        ...(grant.connectAccessGeneration !== undefined
+          ? { connectAccessGeneration: grant.connectAccessGeneration }
+          : {}),
         scopes: grant.scopes,
         ...(previousSession?.method === "browser-session-cookie"
           ? { replaceSessionId: previousSession.sessionId }
@@ -924,7 +932,7 @@ export const make = Effect.gen(function* () {
 
   type ResolvedBootstrapGrant = Pick<
     PairingGrantStore.BootstrapGrant,
-    "scopes" | "subject" | "label"
+    "scopes" | "subject" | "label" | "connectAccessGeneration"
   > & {
     readonly method: PairingGrantStore.BootstrapGrant["method"] | "reusable-dev-token";
   };
@@ -970,6 +978,7 @@ export const make = Effect.gen(function* () {
       }).pipe(
         Effect.flatMap((grant) =>
           Effect.gen(function* () {
+            yield* admit(grant);
             const grantedScopes =
               requestedScopes === undefined
                 ? grant.scopes
@@ -981,6 +990,9 @@ export const make = Effect.gen(function* () {
               .issue({
                 method: input?.proofKeyThumbprint ? "dpop-access-token" : "bearer-access-token",
                 subject: grant.subject,
+                ...(grant.connectAccessGeneration !== undefined
+                  ? { connectAccessGeneration: grant.connectAccessGeneration }
+                  : {}),
                 scopes: grantedScopes,
                 ...(input?.proofKeyThumbprint
                   ? {
@@ -1047,32 +1059,6 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const createPairingLink: EnvironmentAuth["Service"]["createPairingLink"] = Effect.fn(
-    "EnvironmentAuth.createPairingLink",
-  )(
-    function* (input) {
-      const createdAt = yield* DateTime.now;
-      const issued = yield* bootstrapCredentials.issueOneTimeToken({
-        scopes: input?.scopes ?? AuthStandardClientScopes,
-        subject: input?.subject ?? "one-time-token",
-        ...(input?.ttl ? { ttl: input.ttl } : {}),
-        ...(input?.label ? { label: input.label } : {}),
-        ...(input?.proofKeyThumbprint ? { proofKeyThumbprint: input.proofKeyThumbprint } : {}),
-        ...(input?.purpose ? { purpose: input.purpose } : {}),
-      });
-      return {
-        id: issued.id,
-        credential: issued.credential,
-        scopes: input?.scopes ?? AuthStandardClientScopes,
-        subject: input?.subject ?? "one-time-token",
-        ...(issued.label ? { label: issued.label } : {}),
-        createdAt: DateTime.toUtc(createdAt),
-        expiresAt: DateTime.toUtc(issued.expiresAt),
-      } satisfies IssuedPairingLink;
-    },
-    Effect.mapError((cause) => new ServerAuthPairingLinkCreationError({ cause })),
-  );
-
   const listPairingLinks: EnvironmentAuth["Service"]["listPairingLinks"] = (input) =>
     bootstrapCredentials.listActive().pipe(
       Effect.map((pairingLinks) => {
@@ -1097,7 +1083,11 @@ export const make = Effect.gen(function* () {
     );
 
   const issueSession: EnvironmentAuth["Service"]["issueSession"] = (input) =>
-    input?.subject === PairingGrantStore.DESKTOP_BOOTSTRAP_SUBJECT
+    input?.subject === PairingGrantStore.DESKTOP_BOOTSTRAP_SUBJECT ||
+    HubConnectAccess.isPrivilegedConnect({
+      subject: input?.subject ?? "",
+      scopes: input?.scopes ?? [],
+    })
       ? Effect.fail(new PairingGrantStore.ReservedAuthSubjectError())
       : sessions
           .issue({
@@ -1268,7 +1258,11 @@ export const make = Effect.gen(function* () {
         if (websocketTicket && websocketTicket.trim().length > 0) {
           const session = yield* sessions
             .verifyWebSocketToken(websocketTicket)
-            .pipe(mapSessionVerificationErrors, Effect.flatMap(rejectMcpClientAudience));
+            .pipe(
+              mapSessionVerificationErrors,
+              Effect.flatMap(rejectMcpClientAudience),
+              Effect.flatMap(admit),
+            );
           if (session.audience !== undefined && session.audience !== use) {
             return yield* new ServerAuthInvalidCredentialError({
               diagnostic: `WebSocket ticket was issued for the ${session.audience} route.`,
@@ -1298,16 +1292,7 @@ export const make = Effect.gen(function* () {
               Effect.provideService(Crypto.Crypto, crypto),
             );
           }
-          return {
-            sessionId: session.sessionId,
-            subject: session.subject,
-            method: session.method,
-            scopes: session.scopes,
-            ...(session.proofKeyThumbprint
-              ? { proofKeyThumbprint: session.proofKeyThumbprint }
-              : {}),
-            ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
-          };
+          return ConnectHubCredentials.authenticatedSession(session);
         }
       }
 
@@ -1406,8 +1391,15 @@ export const make = Effect.gen(function* () {
       return Effect.succeed(descriptor);
     }),
     getSessionState,
-    createBrowserSession,
-    exchangeBootstrapCredentialForAccessToken,
+    createBrowserSession: Effect.fn("EnvironmentAuth.exchangeBrowserCredential")((...args) =>
+      connectAccess.withPolicy(() => createBrowserSession(...args)),
+    ),
+    exchangeBootstrapCredentialForAccessToken: Effect.fn(
+      "EnvironmentAuth.exchangeAccessCredential",
+    )((...args) =>
+      connectAccess.withPolicy(() => exchangeBootstrapCredentialForAccessToken(...args)),
+    ),
+    createCloudConnectPairingLink,
     createPairingLink,
     setCloudLinkTrust: Effect.fn("EnvironmentAuth.setCloudLinkTrust")((userId) =>
       bootstrapCredentials
@@ -1436,8 +1428,7 @@ export const make = Effect.gen(function* () {
   });
 });
 export const layer = Layer.effect(EnvironmentAuth, make).pipe(
-  Layer.provideMerge(PairingGrantStore.layer),
-  Layer.provideMerge(SessionStore.layer),
+  Layer.provideMerge(HubConnectAccess.layer),
   Layer.provideMerge(EnvironmentAuthPolicy.layer),
 );
 const layerStorage = Layer.mergeAll(ServerSecretStore.layer, SqlitePersistence.layerConfig);

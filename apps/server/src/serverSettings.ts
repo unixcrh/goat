@@ -1,3 +1,6 @@
+import * as ConnectHubSettings from "./auth/ConnectHubSettings.ts";
+import { settingsLayers } from "./serverSettingsLayers.ts";
+import * as HubConnectAccess from "./auth/HubConnectAccess.ts";
 import {
   DEFAULT_SERVER_SETTINGS as CLIENT_DEFAULT_SERVER_SETTINGS,
   ServerSettings as ClientServerSettings,
@@ -1268,6 +1271,7 @@ function foldLegacyProjectSettings(
 
 const make = Effect.gen(function* () {
   const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const connectAccess = yield* ConnectHubSettings.make;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
@@ -1382,6 +1386,7 @@ const make = Effect.gen(function* () {
         );
         return false;
       }
+      yield* connectAccess.commit(decoded.value.hub, Effect.void);
       yield* ownerPublication.initialize(decoded.value);
       const {
         memoryHubProvenance: provenance,
@@ -1868,29 +1873,32 @@ const make = Effect.gen(function* () {
         );
       const persisted = yield* persistSettingsSecrets(current, updated);
       const next = yield* normalizeServerSettings(persisted.settings);
-      const materialized = yield* Effect.uninterruptibleMask(() =>
-        Effect.gen(function* () {
-          const rollbackSecretChanges = yield* applySettingsSecretChanges(persisted.changes);
-          const materializedExit = yield* Effect.exit(materializeSettingsSecrets(next));
-          if (Exit.isFailure(materializedExit)) {
-            yield* rollbackSecretChanges;
-            return yield* Effect.failCause(materializedExit.cause);
-          }
-          const writeExit = yield* Effect.exit(writeSettingsAtomically(next, transition));
-          if (Exit.isFailure(writeExit)) {
-            yield* rollbackSecretChanges;
-            return yield* Effect.failCause(writeExit.cause);
-          }
-          if (transition) yield* Ref.set(hubMarkerRef, transition);
-          // Once the file commits, cancellation must not leave the CAS cache or subscribers behind.
-          yield* Cache.set(settingsCache, cacheKey, {
-            settings: next,
-            parseFailure: Option.none(),
-          });
-          if (Option.isSome(routeState)) yield* routeState.value.committed(current, next);
-          yield* emitChange(next);
-          return materializedExit.value;
-        }),
+      const materialized = yield* connectAccess.commit(
+        next.hub,
+        Effect.uninterruptibleMask(() =>
+          Effect.gen(function* () {
+            const rollbackSecretChanges = yield* applySettingsSecretChanges(persisted.changes);
+            const materializedExit = yield* Effect.exit(materializeSettingsSecrets(next));
+            if (Exit.isFailure(materializedExit)) {
+              yield* rollbackSecretChanges;
+              return yield* Effect.failCause(materializedExit.cause);
+            }
+            const writeExit = yield* Effect.exit(writeSettingsAtomically(next, transition));
+            if (Exit.isFailure(writeExit)) {
+              yield* rollbackSecretChanges;
+              return yield* Effect.failCause(writeExit.cause);
+            }
+            if (transition) yield* Ref.set(hubMarkerRef, transition);
+            // Once the file commits, cancellation must not leave the CAS cache or subscribers behind.
+            yield* Cache.set(settingsCache, cacheKey, {
+              settings: next,
+              parseFailure: Option.none(),
+            });
+            if (Option.isSome(routeState)) yield* routeState.value.committed(current, next);
+            yield* emitChange(next);
+            return materializedExit.value;
+          }),
+        ),
       );
       return resolveTextGenerationProvider(materialized);
     });
@@ -2059,12 +2067,11 @@ const make = Effect.gen(function* () {
       return yield* Deferred.await(startedDeferred);
     }
 
-    const startup = writeSemaphore.withPermits(1)(
-      Effect.gen(function* () {
-        yield* startWatcher;
-        yield* reloadSettings;
-      }),
-    );
+    const startup = Effect.gen(function* () {
+      const loaded = yield* writeSemaphore.withPermits(1)(reloadSettings);
+      yield* connectAccess.initialize(loaded.settings.hub);
+      yield* startWatcher;
+    });
 
     const startupExit = yield* Effect.exit(startup);
     if (startupExit._tag === "Failure") {
@@ -2198,26 +2205,7 @@ const make = Effect.gen(function* () {
       ownerPolicyAdministration: MemoryOwnerSourceReadPolicyAdministration["Service"];
     };
 });
-const settingsLayers = (
-  service: ServerSettingsService["Service"] &
-    MemoryHubSettingsTransitions["Service"] & {
-      adminSettings: MemoryHubAdminSettings["Service"];
-      committedHubSettings: MemoryHubCommittedSettings["Service"];
-      committedProviderPolicy: MemoryProviderCommittedPolicy["Service"];
-      committedOwnerPolicy: MemoryOwnerSourceReadCommittedPolicy["Service"];
-      ownerPolicyAdministration: MemoryOwnerSourceReadPolicyAdministration["Service"];
-    },
-) =>
-  Layer.mergeAll(
-    Layer.succeed(ServerSettingsService, service),
-    Layer.succeed(MemoryHubCommittedSettings, service.committedHubSettings),
-    Layer.succeed(MemoryProviderCommittedPolicy, service.committedProviderPolicy),
-    Layer.succeed(MemoryOwnerSourceReadCommittedPolicy, service.committedOwnerPolicy),
-    Layer.succeed(MemoryOwnerSourceReadPolicyAdministration, service.ownerPolicyAdministration),
-    Layer.succeed(MemoryHubAdminSettings, service.adminSettings),
-    Layer.succeed(MemoryHubSettingsTransitions, {
-      applyMemoryHubTransition: service.applyMemoryHubTransition,
-    }),
-  );
 
-export const layer = Layer.unwrap(make.pipe(Effect.map(settingsLayers)));
+export const layer = Layer.unwrap(make.pipe(Effect.map(settingsLayers))).pipe(
+  Layer.provide(Layer.unwrap(Effect.sync(() => HubConnectAccess.layer))),
+);

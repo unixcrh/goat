@@ -19,6 +19,7 @@ it.effect("upgrades policy and notification metadata without losing receipts", (
     assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 111 }), [
       [110, "ScheduledTaskNotificationPolicy"],
       [111, "NotificationCursorRepair"],
+      [113, "HubConnectAccess"],
     ]);
     assert.deepStrictEqual(yield* sql`SELECT notification_policy FROM scheduled_tasks`, [
       { notification_policy: "all_runs" },

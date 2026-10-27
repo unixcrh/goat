@@ -124,6 +124,7 @@ describe("V2 preview upgrade", () => {
         [109, "ScheduledTaskRuns"],
         [110, "ScheduledTaskNotificationPolicy"],
         [111, "NotificationCursorRepair"],
+        [113, "HubConnectAccess"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), [[112, "ConnectLinkTrust"]]);
       assert.deepStrictEqual(yield* runMigrations(), []);
@@ -259,6 +260,7 @@ describe("V2 preview upgrade", () => {
         [109, "ScheduledTaskRuns"],
         [110, "ScheduledTaskNotificationPolicy"],
         [111, "NotificationCursorRepair"],
+        [113, "HubConnectAccess"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), [[112, "ConnectLinkTrust"]]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),

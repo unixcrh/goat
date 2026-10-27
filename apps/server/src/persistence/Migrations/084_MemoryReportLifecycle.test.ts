@@ -55,6 +55,7 @@ it.effect("077 DDL and accounting rollback together then ledger restart preserve
       [109, "ScheduledTaskRuns"],
       [110, "ScheduledTaskNotificationPolicy"],
       [111, "NotificationCursorRepair"],
+      [113, "HubConnectAccess"],
     ]);
     assert.deepStrictEqual(
       yield* sql`SELECT automatic_attempts,report_kind,report_approved FROM memory_report_outbox`,
