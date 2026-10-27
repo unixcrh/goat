@@ -116,7 +116,13 @@ it.effect(
             )
             .pipe(Effect.result),
         ).toMatchObject({ _tag: "Failure" });
+        yield* sql`DROP TRIGGER fail_connect_cleanup`;
+        yield* sql`DROP TRIGGER fail_connect_grant_cleanup`;
         yield* publish(true, true);
+        expect(yield* sessions.verify(token.token).pipe(Effect.result)).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "SessionTokenRevokedError" },
+        });
         expect(yield* auth.authenticateHttpRequest(request).pipe(Effect.result)).toMatchObject({
           _tag: "Failure",
         });

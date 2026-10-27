@@ -89,7 +89,9 @@ const make = Effect.gen(function* () {
     for (const session of yield* sessions.listActive())
       if (isPrivilegedConnect(session)) yield* sessions.revoke(session.sessionId);
   }).pipe(
-    Effect.catch((cause) => Effect.logWarning("Connect hub credential cleanup failed", { cause })),
+    Effect.catch((cause) =>
+      Effect.logWarning("Connect hub credential cleanup failed", { reason: cause._tag }),
+    ),
   );
   const bump = Effect.fn("HubConnectAccess.bump")(
     function* () {
@@ -191,6 +193,8 @@ const make = Effect.gen(function* () {
             if (allowed && current.fenced)
               return yield* new HubConnectAccessError({ cause: "Withdrawal fence pending" });
             if (!allowed && (!initialized || current.allowed || current.fenced)) yield* withdraw();
+            // An unchanged allow at startup preserves current-generation sessions.
+            if (allowed && !current.allowed && initialized) yield* cleanup;
             const result = yield* commit;
             if (allowed && !current.allowed) {
               yield* sql`UPDATE hub_connect_access SET allowed = 1 WHERE id = 1`.pipe(
