@@ -1,10 +1,13 @@
 import {
+  type EnvironmentAuthInvalidError,
+  type EnvironmentInternalError,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
   servesOrchestrationProtocol,
 } from "@goat/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import {
   HttpRouter,
   HttpServerRequest,
@@ -52,15 +55,21 @@ export const layer = <E, R>(
         ),
       );
       return yield* Lifetime.run(session, rpc(session)).pipe(
-        Effect.catchTags({
-          SessionCredentialVerificationError: (error) =>
-            failEnvironmentInternal("internal_error", error),
-        }),
+        Effect.catchIf(
+          (error) => Predicate.isTagged(error, "SessionCredentialVerificationError"),
+          (error) => failEnvironmentInternal("internal_error", error),
+        ),
       );
     }).pipe(
-      Effect.catchTags({
-        EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
-        EnvironmentInternalError: HttpServerRespondable.toResponse,
-      }),
+      Effect.catchIf(
+        (error: unknown): error is EnvironmentAuthInvalidError =>
+          Predicate.isTagged(error, "EnvironmentAuthInvalidError"),
+        (error) => HttpServerRespondable.toResponse(error),
+      ),
+      Effect.catchIf(
+        (error: unknown): error is EnvironmentInternalError =>
+          Predicate.isTagged(error, "EnvironmentInternalError"),
+        (error) => HttpServerRespondable.toResponse(error),
+      ),
     ),
   );
