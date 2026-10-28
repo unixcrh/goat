@@ -13,8 +13,7 @@ import { startHub, phoneScopes } from "./testFixtures.ts";
 
 const decodeChunk = Schema.decodeUnknownSync(
   Schema.fromJsonString(
-    Schema.Struct({
-      _tag: Schema.Literal("Chunk"),
+    Schema.TaggedStruct("Chunk", {
       requestId: Schema.Number,
       values: Schema.Array(Schema.String),
     }),

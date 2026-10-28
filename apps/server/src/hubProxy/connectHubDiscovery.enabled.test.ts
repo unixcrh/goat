@@ -243,6 +243,7 @@ it.effect.each(["managed", "learned direct"] as const)(
             ),
           ready: Effect.void,
           probe: Effect.void,
+          inboundFrames: Effect.succeed(0),
           closed: Effect.never,
         };
         const savedProfiles = new Map<string, ConnectionProfile>([
@@ -280,7 +281,7 @@ it.effect.each(["managed", "learned direct"] as const)(
           }),
           Layer.mock(Capabilities.SshEnvironmentGateway)({}),
           Layer.succeed(Connectivity.Connectivity, {
-            status: Effect.succeed("online"),
+            status: Effect.succeed("online" as const),
             changes: Stream.never,
           }),
           Layer.succeed(Wakeups.ConnectionWakeups, { changes: Stream.never }),
@@ -300,6 +301,7 @@ it.effect.each(["managed", "learned direct"] as const)(
                     },
                   }),
             checkRoute: () => Effect.succeed("answered"),
+            checkHost: () => Effect.succeed("answered"),
             preflight: () => Effect.succeed(true),
           }),
         );

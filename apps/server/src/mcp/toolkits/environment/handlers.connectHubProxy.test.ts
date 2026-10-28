@@ -72,7 +72,7 @@ it.effect.each(["ended turn", "loss of full access"] as const)(
             label: "Test hub",
             platform: { os: "linux", arch: "x64" },
             serverVersion: "test",
-            capabilities: {},
+            capabilities: { repositoryIdentity: false },
           }),
         }),
       );
@@ -102,7 +102,7 @@ it.effect.each(["ended turn", "loss of full access"] as const)(
         yield* Ref.update(caller, (shell) =>
           loss === "ended turn"
             ? { ...shell, activeRunId: null }
-            : { ...shell, runtimeMode: "approval-required" },
+            : { ...shell, runtimeMode: "approval-required" as const },
         );
         yield* Deferred.succeed(release, undefined);
         yield* Fiber.join(holder);

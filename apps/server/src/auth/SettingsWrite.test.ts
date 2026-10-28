@@ -14,7 +14,7 @@ import * as Authorization from "./RpcAuthorization.ts";
 import * as Write from "./SettingsRpc.ts";
 
 const method = WS_METHODS.serverUpdateSettings;
-const tags = [...Authorization.AuthorizedWsRpcGroup.requests.keys()];
+const tags = [...Authorization.AuthorizedWsRpcGroup.requests.values()].map((rpc) => rpc._tag);
 const group = Authorization.AuthorizedWsRpcGroup.omit(
   ...tags.filter((tag): tag is Exclude<(typeof tags)[number], typeof method> => tag !== method),
 );

@@ -582,7 +582,10 @@ it.effect(
         JSON.stringify({ hub: { enabled: true, connectDevicesHubProxy: false } }),
       );
       const seen = yield* Deferred.make<void>();
-      yield* PubSub.publish(events, { event: { _tag: "Update", path: config.settingsPath }, seen });
+      yield* PubSub.publish(events, {
+        event: { _tag: "Update" as const, path: config.settingsPath },
+        seen,
+      });
       yield* Deferred.await(seen);
       yield* TestClock.adjust(100);
       expect(Option.getOrThrow(yield* Stream.runHead(changes)).hub.connectDevicesHubProxy).toBe(

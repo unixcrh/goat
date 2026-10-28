@@ -50,7 +50,7 @@ export const NODE_TOKEN = "NODE_TOKEN-private-to-hub";
 export const NODE_SENTINEL = "NODE_AUTH_SECRET-never-proxy";
 export const readScopes = ["orchestration:read"] as const;
 export const phoneScopes = ["hub:proxy", ...readScopes] as const;
-export const sshNode: HubProxyNode = {
+export const sshNode = {
   nodeId: "node-1",
   environmentId: EnvironmentId.make("node-environment"),
   label: "Node",
@@ -60,7 +60,7 @@ export const sshNode: HubProxyNode = {
       target: { alias: "alias", hostname: "actual.host", username: "remote-user", port: 2201 },
     },
   ],
-};
+} satisfies HubProxyNode;
 const group = RpcGroup.make(
   Rpc.make("orchestration.subscribeThread", {
     success: Schema.String,
@@ -433,7 +433,7 @@ export const startHub = Effect.fnUntraced(function* <E = never, R = never>(optio
         Effect.forkScoped,
       );
       return yield* httpEffect;
-    }),
+    }).pipe(Effect.provide(RpcSerialization.layerJson)),
   );
   const baseUrl = yield* serve(
     Layer.mergeAll(HubProxyHttp.layer, rpc, options?.extraRoutes ?? Layer.empty).pipe(

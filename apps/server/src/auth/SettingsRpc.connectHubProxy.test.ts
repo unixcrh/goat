@@ -37,8 +37,9 @@ const layer = Routes.layer.pipe(
   Layer.provideMerge(Config.layerTest(process.cwd(), { prefix: "goat-connect-settings-rpc-" })),
   Layer.provideMerge(NodeServices.layer),
 );
+const tags = [...RpcAuthorization.AuthorizedWsRpcGroup.requests.values()].map((rpc) => rpc._tag);
 const group = RpcAuthorization.AuthorizedWsRpcGroup.omit(
-  ...[...RpcAuthorization.AuthorizedWsRpcGroup.requests.keys()].filter(
+  ...tags.filter(
     (tag): tag is Exclude<typeof tag, typeof WS_METHODS.serverUpdateSettings> =>
       tag !== WS_METHODS.serverUpdateSettings,
   ),

@@ -1,4 +1,5 @@
 import { expect, it } from "@effect/vitest";
+import type { ServerSettingsError } from "@goat/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -99,14 +100,17 @@ it.effect.each([
             ),
             Effect.asVoid,
           );
-    const off = runtime.settings.updateSettings({ hub: { connectDevicesHubProxy: false } });
+    const off: Effect.Effect<void, Effect.Error<typeof issuance> | ServerSettingsError> =
+      runtime.settings
+        .updateSettings({ hub: { connectDevicesHubProxy: false } })
+        .pipe(Effect.asVoid);
     armed = true;
-    const leading = yield* (first === "issuance" ? issuance : off.pipe(Effect.asVoid)).pipe(
+    const leading = yield* (first === "issuance" ? issuance : off).pipe(
       Effect.result,
       Effect.forkScoped,
     );
     yield* Deferred.await(reached);
-    const trailing = yield* (first === "issuance" ? off.pipe(Effect.asVoid) : issuance).pipe(
+    const trailing = yield* (first === "issuance" ? off : issuance).pipe(
       Effect.result,
       Effect.tap(() => Deferred.succeed(finished, undefined)),
       Effect.forkScoped({ startImmediately: true }),
