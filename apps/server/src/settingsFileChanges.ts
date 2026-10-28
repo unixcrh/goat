@@ -1,3 +1,4 @@
+import { fileWatchResync } from "./fileWatchResync.ts";
 import { ServerSettingsError } from "@goat/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -12,32 +13,33 @@ export const make = Effect.fn("SettingsFileChanges.make")(function* (settingsPat
     const directory = pathService.dirname(filePath);
     const fileName = pathService.basename(filePath);
     const resolvedFilePath = pathService.resolve(filePath);
-    return fs
-      .watch(
-        directory,
-        ready === undefined
-          ? undefined
-          : {
-              onReady: () => {
-                Deferred.doneUnsafe(ready, Effect.void);
-              },
+    // An undefined event marks each (re)attach so edits made while detached are reloaded.
+    return fileWatchResync(
+      directory,
+      ready === undefined
+        ? {}
+        : {
+            onReady: () => {
+              Deferred.doneUnsafe(ready, Effect.void);
             },
-      )
-      .pipe(
-        Stream.tapError((cause) =>
-          ready === undefined
-            ? Effect.void
-            : Deferred.fail(
-                ready,
-                new ServerSettingsError({ settingsPath, operation: "prepare-directory", cause }),
-              ),
-        ),
-        Stream.filter(
-          (event) =>
-            event.path === fileName ||
-            event.path === filePath ||
-            pathService.resolve(directory, event.path) === resolvedFilePath,
-        ),
-      );
+          },
+    ).pipe(
+      Stream.provideService(FileSystem.FileSystem, fs),
+      Stream.tapError((cause) =>
+        ready === undefined
+          ? Effect.void
+          : Deferred.fail(
+              ready,
+              new ServerSettingsError({ settingsPath, operation: "prepare-directory", cause }),
+            ),
+      ),
+      Stream.filter(
+        (event) =>
+          event === undefined ||
+          event.path === fileName ||
+          event.path === filePath ||
+          pathService.resolve(directory, event.path) === resolvedFilePath,
+      ),
+    );
   };
 });

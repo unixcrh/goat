@@ -1,8 +1,10 @@
 import * as SettingsFileChanges from "./settingsFileChanges.ts";
+import { supervise } from "./backgroundSupervision.ts";
 import { ServerSettingsError } from "@goat/contracts";
 import { resolveSymlinkTarget } from "@goat/shared/symlink";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -25,7 +27,10 @@ export const start = Effect.fn("ServerSettingsWatcher.start")(function* (
   const linkReady = yield* Deferred.make<void, ServerSettingsError>();
   const targetReady = yield* Deferred.make<void, ServerSettingsError>();
   const watch = yield* SettingsFileChanges.make(settingsPath);
+  // Lookup failures restart the attempt so a repointed or briefly missing link is re-resolved.
   const linkTarget = resolveSymlinkTarget(settingsPath).pipe(
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(Path.Path, path),
     Effect.map((target) =>
       target === path.resolve(settingsPath) ? Option.none<string>() : Option.some(target),
     ),
@@ -34,23 +39,25 @@ export const start = Effect.fn("ServerSettingsWatcher.start")(function* (
         ? fs.makeDirectory(path.dirname(target.value), { recursive: true })
         : Effect.void,
     ),
-    Effect.orElseSucceed(() => Option.none<string>()),
   );
-  const initial = yield* linkTarget;
-  if (Option.isNone(initial)) yield* Deferred.succeed(targetReady, undefined);
-  const targetEvents = Stream.make(initial).pipe(
-    Stream.concat(watch(settingsPath, linkReady).pipe(Stream.mapEffect(() => linkTarget))),
-    Stream.changes,
-    Stream.switchMap((target) =>
-      Option.match(target, {
-        onNone: () => Stream.empty,
-        onSome: (file) => watch(file, targetReady),
-      }),
-    ),
-  );
-  yield* Stream.merge(watch(settingsPath, fileReady), targetEvents).pipe(
-    Stream.debounce("100 millis"),
-    Stream.runForEach(() => revalidate.pipe(Effect.ignoreCause({ log: true }))),
+  const attempt = Effect.gen(function* () {
+    const initial = yield* linkTarget;
+    if (Option.isNone(initial)) yield* Deferred.succeed(targetReady, undefined);
+    const targetEvents = Stream.make(initial).pipe(
+      Stream.concat(watch(settingsPath, linkReady).pipe(Stream.mapEffect(() => linkTarget))),
+      Stream.changes,
+      Stream.switchMap((target) =>
+        Option.match(target, {
+          onNone: () => Stream.empty,
+          onSome: (file) => watch(file, targetReady),
+        }),
+      ),
+    );
+    yield* Stream.merge(watch(settingsPath, fileReady), targetEvents).pipe(
+      Stream.debounce("100 millis"),
+      Stream.runForEach(() => revalidate),
+    );
+  }).pipe(
     Effect.mapError(
       (cause) => new ServerSettingsError({ settingsPath, operation: "read-file", cause }),
     ),
@@ -61,10 +68,13 @@ export const start = Effect.fn("ServerSettingsWatcher.start")(function* (
         { discard: true },
       ),
     ),
-    Effect.ignoreCause({ log: true }),
+  );
+  const supervisor = yield* supervise("ServerSettings.watch", () => attempt).pipe(
     Effect.forkScoped,
   );
-  yield* Deferred.await(fileReady);
-  yield* Deferred.await(linkReady);
-  yield* Deferred.await(targetReady);
+  yield* Effect.all([
+    Deferred.await(fileReady),
+    Deferred.await(linkReady),
+    Deferred.await(targetReady),
+  ]).pipe(Effect.onError(() => Fiber.interrupt(supervisor)));
 });
