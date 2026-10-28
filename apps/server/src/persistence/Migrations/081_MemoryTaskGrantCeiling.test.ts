@@ -73,7 +73,6 @@ it.effect(
         [109, "ScheduledTaskRuns"],
         [110, "ScheduledTaskNotificationPolicy"],
         [111, "NotificationCursorRepair"],
-        [113, "HubConnectAccess"],
       ]);
       assert.deepStrictEqual(yield* sql`SELECT memory_grant_ceiling FROM scheduled_tasks`, [
         { memory_grant_ceiling: "none" },

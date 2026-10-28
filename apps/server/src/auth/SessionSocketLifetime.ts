@@ -17,7 +17,7 @@ export const run = Effect.fn("SessionSocketLifetime.run")(function* <E, R>(
       Effect.raceFirst(
         socket,
         Effect.raceFirst(
-          Effect.scoped(access.subscribeDenial(session).pipe(Effect.flatMap((stop) => stop))),
+          access.awaitDenial(session),
           sessions.awaitInvalidation(session.sessionId),
         ).pipe(Effect.as(HttpServerResponse.empty())),
       ),

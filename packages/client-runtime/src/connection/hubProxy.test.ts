@@ -106,7 +106,7 @@ const withStores = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.provideService(ConnectionCredentialStore, authStores.credential),
   );
 
-it.effect.each([".well-known/goat/environment", "api/orchestration/shell"])(
+it.effect.each([".well-known/goat/environment", "snapshot", "api/orchestration/shell"])(
   "JSON %s signs the outgoing deployment prefix before and after rejected-token renewal",
   (route) =>
     Effect.gen(function* () {
@@ -151,10 +151,8 @@ it.effect.each([".well-known/goat/environment", "api/orchestration/shell"])(
           ? Response.json({}, { status: 401 })
           : Response.json({ value: "node" });
       };
-      const result = yield* requestHubProxyJson(
-        auth,
-        `https://hub.test/base${hubProxyNodePath(NODE_ID)}/${route}`,
-        (value) => Effect.succeed(value),
+      const result = yield* requestHubProxyJson(auth, NODE_ID, `/${route}`, (value) =>
+        Effect.succeed(value),
       ).pipe(Effect.provide(layerRemoteHttpClient(fetchFn)));
       expect(result).toEqual({ value: "node" });
       expect(urls).toEqual([

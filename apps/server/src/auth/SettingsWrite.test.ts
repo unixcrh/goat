@@ -11,7 +11,7 @@ import * as Environment from "../environment/ServerEnvironment.ts";
 import * as Routes from "../provider/CodexRouteService.ts";
 import * as Runtime from "./ConnectHubRuntime.testkit.ts";
 import * as Authorization from "./RpcAuthorization.ts";
-import * as Write from "./SettingsWrite.ts";
+import * as Write from "./SettingsRpc.ts";
 
 const method = WS_METHODS.serverUpdateSettings;
 const tags = [...Authorization.AuthorizedWsRpcGroup.requests.keys()];

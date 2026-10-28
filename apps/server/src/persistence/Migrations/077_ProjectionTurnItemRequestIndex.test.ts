@@ -66,7 +66,6 @@ it.effect(
         [109, "ScheduledTaskRuns"],
         [110, "ScheduledTaskNotificationPolicy"],
         [111, "NotificationCursorRepair"],
-        [113, "HubConnectAccess"],
       ]);
       yield* ProjectionTurnItemRequestIndex;
       assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 111 }), []);

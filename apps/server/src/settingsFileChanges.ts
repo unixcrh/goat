@@ -4,12 +4,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import * as ServerConfig from "./config.ts";
 
-export const make = Effect.gen(function* () {
+export const make = Effect.fn("SettingsFileChanges.make")(function* (settingsPath: string) {
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
   return (filePath: string, ready?: Deferred.Deferred<void, ServerSettingsError>) => {
     const directory = pathService.dirname(filePath);
     const fileName = pathService.basename(filePath);

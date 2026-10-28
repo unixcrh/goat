@@ -9,7 +9,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 111 });
+      yield* runMigrations({ toMigrationInclusive: 112 });
       for (const [id, subject, scopes] of [
         ["privileged", "cloud-connect", '["hub:proxy"]'],
         ["ordinary", "paired", '["orchestration:read"]'],

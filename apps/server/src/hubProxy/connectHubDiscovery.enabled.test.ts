@@ -1,3 +1,4 @@
+/// <reference lib="dom" />
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- sign real DPoP requests through production HTTP auth.
 import * as NodeCrypto from "node:crypto";
 import { expect, it } from "@effect/vitest";
@@ -32,34 +33,31 @@ import * as Environment from "../environment/ServerEnvironment.ts";
 import * as Settings from "../serverSettings.ts";
 import * as AuthHttp from "../auth/http.ts";
 import { authLayer, sshNode, startHub } from "./testFixtures.ts";
-import * as Remote from "../../../../../packages/client-runtime/src/authorization/service.ts";
-import * as Tokens from "../../../../../packages/client-runtime/src/authorization/tokenStore.ts";
-import * as Managed from "../../../../../packages/client-runtime/src/relay/managedRelay.ts";
-import * as Capabilities from "../../../../../packages/client-runtime/src/platform/capabilities.ts";
-import * as Persistence from "../../../../../packages/client-runtime/src/platform/persistence.ts";
-import * as Registry from "../../../../../packages/client-runtime/src/connection/registry.ts";
-import * as Driver from "../../../../../packages/client-runtime/src/connection/driver.ts";
-import * as Connectivity from "../../../../../packages/client-runtime/src/connection/connectivity.ts";
-import * as Wakeups from "../../../../../packages/client-runtime/src/connection/wakeups.ts";
-import * as Profiles from "../../../../../packages/client-runtime/src/connection/profileStore.ts";
-import * as Credentials from "../../../../../packages/client-runtime/src/connection/credentialStore.ts";
-import * as HubAuth from "../../../../../packages/client-runtime/src/connection/hubProxyAuthSource.ts";
+import * as Remote from "../../../../packages/client-runtime/src/authorization/service.ts";
+import * as Tokens from "../../../../packages/client-runtime/src/authorization/tokenStore.ts";
+import * as Managed from "../../../../packages/client-runtime/src/relay/managedRelay.ts";
+import * as Capabilities from "../../../../packages/client-runtime/src/platform/capabilities.ts";
+import * as Persistence from "../../../../packages/client-runtime/src/platform/persistence.ts";
+import * as Registry from "../../../../packages/client-runtime/src/connection/registry.ts";
+import * as Driver from "../../../../packages/client-runtime/src/connection/driver.ts";
+import * as Connectivity from "../../../../packages/client-runtime/src/connection/connectivity.ts";
+import * as Wakeups from "../../../../packages/client-runtime/src/connection/wakeups.ts";
+import * as Profiles from "../../../../packages/client-runtime/src/connection/profileStore.ts";
+import * as Credentials from "../../../../packages/client-runtime/src/connection/credentialStore.ts";
+import * as HubAuth from "../../../../packages/client-runtime/src/connection/hubProxyAuthSource.ts";
 import {
   BearerConnectionProfile,
   type ConnectionProfile,
-} from "../../../../../packages/client-runtime/src/connection/catalog.ts";
+} from "../../../../packages/client-runtime/src/connection/catalog.ts";
 import {
   BearerConnectionTarget,
   RelayConnectionTarget,
-} from "../../../../../packages/client-runtime/src/connection/model.ts";
-import { watchConnectedHubProxyDiscovery } from "../../../../../packages/client-runtime/src/connection/hubProxyDiscovery.ts";
-import {
-  requestHubProxyJson,
-  hubProxyHttpBaseUrl,
-} from "../../../../../packages/client-runtime/src/connection/hubProxyHttp.ts";
-import { layerRemoteHttpClient } from "../../../../../packages/client-runtime/src/rpc/http.ts";
-import type { RpcSession } from "../../../../../packages/client-runtime/src/rpc/session.ts";
-import type { WsRpcProtocolClient } from "../../../../../packages/client-runtime/src/rpc/protocol.ts";
+} from "../../../../packages/client-runtime/src/connection/model.ts";
+import { watchConnectedHubProxyDiscovery } from "../../../../packages/client-runtime/src/connection/hubProxyDiscovery.ts";
+import { requestHubProxyJson } from "../../../../packages/client-runtime/src/connection/hubProxyHttp.ts";
+import { layerRemoteHttpClient } from "../../../../packages/client-runtime/src/rpc/http.ts";
+import type { RpcSession } from "../../../../packages/client-runtime/src/rpc/session.ts";
+import type { WsRpcProtocolClient } from "../../../../packages/client-runtime/src/rpc/protocol.ts";
 
 vi.mock("@goat/shared/goatConnect", async (original) => ({
   ...(await original<typeof import("@goat/shared/goatConnect")>()),
@@ -140,7 +138,7 @@ it.effect.each(["managed", "learned direct"] as const)(
                 credential: grant.credential,
                 expiresAt: DateTime.formatIso(grant.expiresAt),
               };
-            }),
+            }).pipe(Effect.orDie),
         }),
         Layer.succeed(Capabilities.CloudSession, {
           identity: Ref.get(account),
@@ -170,7 +168,8 @@ it.effect.each(["managed", "learned direct"] as const)(
         const first = yield* remote.authorizeDpopHttp({ expectedEnvironmentId: hubId });
         const readStandard = requestHubProxyJson(
           { httpBaseUrl: first.httpBaseUrl, authorization: first.httpAuthorization, signer },
-          `${hubProxyHttpBaseUrl(first.httpBaseUrl, "node-1")}api/orchestration/shell`,
+          "node-1",
+          "/api/orchestration/shell",
           (value) => Effect.succeed(value),
         );
         expect(yield* readStandard.pipe(Effect.result)).toMatchObject({
@@ -352,7 +351,8 @@ it.effect.each(["managed", "learned direct"] as const)(
           const auth = yield* source.resolve(entry.profile.value);
           const snapshot = yield* requestHubProxyJson(
             auth,
-            `${hubProxyHttpBaseUrl(auth.httpBaseUrl, "node-1")}api/orchestration/shell`,
+            "node-1",
+            "/api/orchestration/shell",
             (value) => Effect.succeed(value),
           );
           expect(snapshot).toMatchObject({ projects: [], threads: [] });

@@ -51,7 +51,6 @@ it.effect(
               Effect.tap(() => {
                 options?.onReady?.();
                 watchers += 1;
-                options?.onReady?.();
                 return watchers >= 2 ? Deferred.succeed(registered, undefined) : Effect.void;
               }),
               Effect.map((subscription) =>

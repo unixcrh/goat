@@ -94,17 +94,22 @@ it.effect.each([
                 )
               : fs.writeFileString(file, value, options),
         },
-        access: (access) => ({
-          ...access,
-          subscribeDenial: (session) =>
+        access: (access) => {
+          const subscribeDenial: typeof access.subscribeDenial = (session) =>
             Effect.gen(function* () {
               if (!isPrivilegedConnect(session)) return yield* access.subscribeDenial(session);
               const stop = subscribed ? yield* access.subscribeDenial(session) : undefined;
               yield* Queue.offer(acquired, undefined);
               yield* Deferred.await(release);
               return stop ?? (yield* access.subscribeDenial(session));
-            }),
-        }),
+            });
+          return {
+            ...access,
+            subscribeDenial,
+            awaitDenial: (session) =>
+              Effect.scoped(subscribeDenial(session).pipe(Effect.flatMap((stop) => stop))),
+          };
+        },
       });
       yield* runtime.settings.start;
       yield* runtime.settings.updateSettings({

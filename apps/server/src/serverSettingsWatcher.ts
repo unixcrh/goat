@@ -1,3 +1,4 @@
+import * as SettingsFileChanges from "./settingsFileChanges.ts";
 import { ServerSettingsError } from "@goat/contracts";
 import { resolveSymlinkTarget } from "@goat/shared/symlink";
 import * as Deferred from "effect/Deferred";
@@ -23,23 +24,7 @@ export const start = Effect.fn("ServerSettingsWatcher.start")(function* (
   const fileReady = yield* Deferred.make<void, ServerSettingsError>();
   const linkReady = yield* Deferred.make<void, ServerSettingsError>();
   const targetReady = yield* Deferred.make<void, ServerSettingsError>();
-  const watch = (file: string, ready: Deferred.Deferred<void, ServerSettingsError>) => {
-    const directory = path.dirname(file);
-    return fs
-      .watch(directory, {
-        onReady: () => {
-          Deferred.doneUnsafe(ready, Effect.void);
-        },
-      })
-      .pipe(
-        Stream.filter(
-          (event) =>
-            event.path === path.basename(file) ||
-            event.path === file ||
-            path.resolve(directory, event.path) === path.resolve(file),
-        ),
-      );
-  };
+  const watch = yield* SettingsFileChanges.make(settingsPath);
   const linkTarget = resolveSymlinkTarget(settingsPath).pipe(
     Effect.map((target) =>
       target === path.resolve(settingsPath) ? Option.none<string>() : Option.some(target),

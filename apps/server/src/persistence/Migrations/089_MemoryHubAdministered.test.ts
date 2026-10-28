@@ -55,7 +55,6 @@ it.effect("082 participates in the migration ledger and preserves its flag on re
       [109, "ScheduledTaskRuns"],
       [110, "ScheduledTaskNotificationPolicy"],
       [111, "NotificationCursorRepair"],
-      [113, "HubConnectAccess"],
     ]);
     yield* sql`INSERT INTO memory_hub_administration_state VALUES(1,1)`;
     assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 111 }), []);

@@ -1,4 +1,3 @@
-import { makeManagedRelayTestClient } from "../relay/managedRelayTestClient.ts";
 import { vi } from "vite-plus/test";
 
 vi.mock("@goat/shared/goatConnect", async (importOriginal) => ({

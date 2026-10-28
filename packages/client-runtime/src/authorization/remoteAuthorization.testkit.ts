@@ -1,3 +1,4 @@
+import { makeManagedRelayTestClient } from "../relay/managedRelayTestClient.ts";
 import { AuthStandardClientScopes, EnvironmentId } from "@goat/contracts";
 import { type RelayEnvironmentConnectResponse } from "@goat/contracts/relay";
 import * as Effect from "effect/Effect";
@@ -158,7 +159,7 @@ export const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(func
       ),
   });
   const unexpected = () => Effect.die("Unexpected relay request");
-  const relay = ManagedRelay.ManagedRelayClient.of({
+  const relay = makeManagedRelayTestClient({
     relayUrl: "https://relay.example.test",
     listEnvironments: unexpected,
     listDevices: unexpected,
@@ -177,7 +178,6 @@ export const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(func
     unregisterDevice: unexpected,
     registerLiveActivity: unexpected,
     getAgentActivitySnapshot: unexpected,
-    resetTokenCache: Effect.void,
   });
   const layer = RemoteEnvironmentAuthorization.layer.pipe(
     Layer.provide(
