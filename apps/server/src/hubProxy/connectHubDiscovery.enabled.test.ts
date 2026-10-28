@@ -1,4 +1,3 @@
-/// <reference lib="dom" />
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- sign real DPoP requests through production HTTP auth.
 import * as NodeCrypto from "node:crypto";
 import { expect, it } from "@effect/vitest";
