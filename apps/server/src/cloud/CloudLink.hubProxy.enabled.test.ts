@@ -22,7 +22,6 @@ import * as Cli from "./CliTokenManager.ts";
 import * as CloudLink from "./CloudLink.ts";
 import * as Reachability from "./ConnectReachability.ts";
 import * as Endpoint from "./ManagedEndpointRuntime.ts";
-import { CLOUD_LINKED_USER_ID, CLOUD_MINT_PUBLIC_KEY, RELAY_ISSUER_SECRET } from "./config.ts";
 
 vi.mock("@goat/shared/goatConnect", async (original) => ({
   ...(await original<typeof import("@goat/shared/goatConnect")>()),
@@ -41,10 +40,15 @@ const layerEnvironment = Layer.effect(
 const layer = CloudLink.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(Auth.layer, Settings.layer)),
   Layer.provide(layerEnvironment),
-  Layer.provide(Layer.mock(Awareness.AgentAwarenessRelay)({})),
+  Layer.provide(Layer.mock(Awareness.AgentAwarenessRelay)({ requestCatchUp: () => Effect.void })),
   Layer.provide(Layer.mock(Cli.CloudCliTokenManager)({})),
-  Layer.provide(Layer.mock(Reachability.ConnectReachability)({})),
-  Layer.provide(Layer.mock(Endpoint.CloudManagedEndpointRuntime)({})),
+  Layer.provide(Layer.mock(Reachability.ConnectReachability)({ latest: Effect.succeedNone })),
+  Layer.provide(
+    Layer.mock(Endpoint.CloudManagedEndpointRuntime)({
+      applyConfig: () => Effect.succeed({ status: "disabled" }),
+      withLinkStateLock: (effect) => effect,
+    }),
+  ),
   Layer.provide(
     Layer.mock(HttpServer.HttpServer)({
       address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
@@ -66,17 +70,18 @@ it.effect(
       const auth = yield* Auth.EnvironmentAuth;
       const sessions = yield* Sessions.SessionStore;
       const settings = yield* Settings.ServerSettingsService;
-      const secrets = yield* Secrets.ServerSecretStore;
       const environment = yield* Environment.ServerEnvironmentIdentity;
       const id = yield* environment.getEnvironmentId;
       const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ed25519");
       const key = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
-      for (const [name, value] of [
-        [CLOUD_MINT_PUBLIC_KEY, publicKey.export({ type: "spki", format: "pem" }).toString()],
-        [CLOUD_LINKED_USER_ID, "account"],
-        [RELAY_ISSUER_SECRET, "https://relay.test"],
-      ] as const)
-        yield* secrets.set(name, new TextEncoder().encode(value));
+      yield* cloud.applyRelayConfig({
+        connectAuthPolicyVersion: 1,
+        relayUrl: "https://relay.test",
+        cloudUserId: "account",
+        environmentCredential: "environment-credential",
+        cloudMintPublicKey: publicKey.export({ type: "spki", format: "pem" }).toString(),
+        endpointRuntime: null,
+      });
       yield* settings.start;
       const now = Math.floor((yield* DateTime.now).epochMilliseconds / 1000);
       let sequence = 0;
@@ -85,6 +90,17 @@ it.effect(
           privateKey: key,
           typ: RELAY_MINT_REQUEST_TYP,
           payload: {
+            connectAuthPolicyVersion: 1,
+            assurance: {
+              policyVersion: 1,
+              source: "clerk-session",
+              userId: "account",
+              sessionId: "session",
+              firstVerifiedAtFloor: Math.max(0, now - 60),
+              secondVerifiedAtFloor: Math.max(0, now - 60),
+              checkedAt: now,
+              authGeneration: 1,
+            },
             iss: "https://relay.test",
             aud: `goat-env:${id}`,
             sub: "account",
